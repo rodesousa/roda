@@ -709,7 +709,7 @@ msgstr "Supprimer le prompt"
 #: lib/roda_web/live/orga/question/questions_live.ex:90
 #, elixir-autogen, elixir-format
 msgid "Each week, the AI analyzes shared testimonies (text or voice) to detect themes, weak signals, and emerging trends. The questions raised by the community then become collective markers — they reveal the issues that arise from the ground up, rather than those decided by managers."
-msgstr "Chaque semaine, l’IA analyse les témoignages partagés (texte ou voix) pour détecter les thèmes, les signaux faibles et les évolutions. Les questions posées par la communauté deviennent alors des repères collectifs : elles révèlent les enjeux qui émergent du terrain, plutôt que ceux décidés par les managers."
+msgstr "Mais ici, c’est à vous de poser des questions pour interagir avec les contenus. Vos questions vont servir d’indicateurs, à la fois de performance, sur le modèle des KPI (key performance indicators), et d’apport social, sur le modèle des KSI (key social indicators). Formulées collectivement, elles vont permettre de comprendre ce qui compte vraiment dans l’organisation pour les personnes qui y travaillent et la co-construisent."
 
 #: lib/roda_web/live/orga/prompt/prompt_live.ex:260
 #, elixir-autogen, elixir-format
@@ -718,8 +718,9 @@ msgstr "Erreur HTTP %{status} : impossible de se connecter au service d’IA."
 
 #: lib/roda_web/live/orga/question/questions_live.ex:85
 #, elixir-autogen, elixir-format
+
 msgid "Here, you can formulate collective questions, called collective KPIs. They're not meant to manage from the top down, but to listen to what truly matters within the organization."
-msgstr "Ici, vous pouvez formuler des questions collectives, appelées KPI collectives. Elles ne servent pas à piloter depuis le haut, mais à écouter ce qui compte vraiment dans l’organisation."
+msgstr "Les discours collectés dans la section Témoignage sont anonymisés et analysés par une IA qui peut en détecter les thèmes, les champs lexicaux ou les émotions. Elle peut ainsi tisser le fil rouge d’un ou plusieurs témoignages pour en souligner les grands enjeux."
 
 #: lib/roda_web/components/page.ex:226
 #: lib/roda_web/live/orga/prompt/prompt_live.ex:349
@@ -736,7 +737,7 @@ msgstr "Le service d’IA est temporairement indisponible. Veuillez réessayer p
 #: lib/roda_web/live/orga/question/questions_live.ex:95
 #, elixir-autogen, elixir-format
 msgid "The goal: to turn lived experience into a shared compass, and make governance more sensitive, fair, and collective."
-msgstr "Le but : transformer la donnée vécue en boussole commune, et rendre la gouvernance plus sensible, plus juste, plus collective."
+msgstr "Le but : transformer la donnée des témoignages en boussole commune et rendre la gouvernance sensible, juste et collective."
 
 #: lib/roda_web/live/orga/prompt/prompt_live.ex:249
 #, elixir-autogen, elixir-format

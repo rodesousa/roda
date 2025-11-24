@@ -1,8 +1,34 @@
 defmodule Roda.LLM do
+  @moduledoc """
+  Provides interface for interacting with LLM providers.
+
+  Supports multiple operations: model listing, chat completion, embeddings,
+  audio transcription, and streaming chat completion.
+  """
+
   # @behaviour Roda.Llm.LlmBehaviour
   alias Roda.LLM.Provider
   require Logger
 
+  @doc """
+  Lists available models from the provider.
+
+  ## Parameters
+    - `provider`: The Provider struct with API credentials
+
+  ## Returns
+    - `{:ok, models}` - List of available models
+    - `{:error, :capacity_exceeded}` - Rate limit exceeded
+    - `{:error, :bad_api_key}` - Invalid API key
+    - `{:error, :bad_url}` - Invalid API URL
+    - `{:error, status}` - HTTP error status
+
+  ## Example
+
+      iex> provider = %Roda.LLM.Provider{provider_type: :openai, api_key: "key", api_base_url: "https://api.openai.com"}
+      iex> Roda.LLM.models(provider)
+      {:ok, [%{id: "gpt-4", ...}]}
+  """
   def models(%Provider{} = provider) do
     adapter =
       get_adapter(provider)
@@ -32,6 +58,27 @@ defmodule Roda.LLM do
     end
   end
 
+  @doc """
+  Sends a chat completion request to the LLM provider.
+
+  ## Parameters
+    - `provider`: The Provider struct with API credentials
+    - `message`: List of messages in format [%{role: "user", content: "..."}]
+
+  ## Returns
+    - `{:ok, response}` - Parsed response from the LLM
+    - `{:error, :capacity_exceeded}` - Rate limit exceeded
+    - `{:error, :bad_api_key}` - Invalid API key
+    - `{:error, status}` - HTTP error status
+    - `{:error, reason}` - Other errors
+
+  ## Example
+
+      iex> provider = %Roda.LLM.Provider{provider_type: :openai, api_key: "key", api_base_url: "https://api.openai.com", model: "gpt-4"}
+      iex> messages = [%{role: "user", content: "Hello!"}]
+      iex> Roda.LLM.chat_completion(provider, messages)
+      {:ok, %{content: "Hello! How can I help you?"}}
+  """
   def chat_completion(%Provider{} = provider, message) do
     adapter = get_adapter(provider)
 
@@ -42,7 +89,8 @@ defmodule Roda.LLM do
       |> Req.post(
         headers: adapter.module.headers(provider),
         receive_timeout: 600_000,
-        json: %{model: provider.model, max_tokens: 64000, messages: message}
+        # json: %{model: provider.model, max_tokens: 64000, messages: message}
+        json: %{model: provider.model, messages: message}
       )
 
     Logger.debug("Request done #{inspect(response)}")
@@ -64,26 +112,78 @@ defmodule Roda.LLM do
     end
   end
 
+  @doc """
+  Generates embeddings for text content.
+
+  Accepts either a single string or a list of strings.
+
+  ## Parameters
+    - `provider`: The Provider struct with API credentials
+    - `content`: String or list of strings to embed
+
+  ## Returns
+    - `{:ok, embeddings}` - List of embedding vectors
+    - `{:error, ...}`
+
+  ## Example
+      iex(25)> LLM.embeddings(p, ["couscous", "couscous2"])
+      {:ok, [
+       %{"embedding" => [0.03162451, -0.008663174, -7.6731225e-4, ...]},
+       ...
+      ]}
+  """
   def embeddings(provider, content) when is_binary(content) do
     embeddings(provider, [content])
   end
 
-  def embeddings(provider, content) when is_list(content) do
+  def embeddings(provider, content) do
+    adapter =
+      get_adapter(provider)
+
     response =
-      provider
-      |> get_embeddings_url()
+      adapter.module.embeddings(provider)
       |> Req.post(
-        headers: [{"authorization", "Bearer #{provider.api_key}"}],
+        headers: adapter.module.headers(provider),
         receive_timeout: 60_000,
         json: %{model: provider.model, input: content}
       )
 
-    with {:ok, %{body: body}} <- response,
-         %{"data" => content} <- body do
+    with {:ok, %{status: 200, body: body}} <- response,
+         content <- adapter.module.parse_response_for_mode(:model, body) do
       content
+    else
+      {:ok, %{status: 429}} ->
+        {:error, :capacity_exceeded}
+
+      {:ok, %{status: 401}} ->
+        {:error, :bad_api_key}
+
+      {:ok, %{status: status}} ->
+        {:error, status}
+
+      _ ->
+        {:error, :bad_url}
     end
   end
 
+  @doc """
+  Transcribes audio to text using the LLM provider.
+
+  ## Parameters
+    - `provider`: The Provider struct with API credentials
+    - `audio_binary`: Binary content of the audio file (webm format)
+
+  ## Returns
+    - `{:ok, text}` - Transcribed text
+    - `{:error, message}` - Error message with details
+
+  ## Example
+
+      iex> provider = %Roda.LLM.Provider{provider_type: :openai, api_key: "key", api_base_url: "https://api.openai.com", model: "whisper-1"}
+      iex> audio_data = File.read!("audio.webm")
+      iex> Roda.LLM.audio_transcribe(provider, audio_data)
+      {:ok, "This is the transcribed text from the audio."}
+  """
   def audio_transcribe(
         %Provider{} = provider,
         audio_binary
@@ -122,10 +222,6 @@ defmodule Roda.LLM do
     end
   end
 
-  def get_embeddings_url(%{provider_type: "openai"} = provider) do
-    "#{provider.api_base_url}/v1/embeddings"
-  end
-
   @doc """
   Streams chat completion responses.
 
@@ -142,10 +238,12 @@ defmodule Roda.LLM do
 
   ## Example
 
+      iex> provider = %Roda.LLM.Provider{provider_type: :openai, api_key: "key", api_base_url: "https://api.openai.com", model: "gpt-4"}
+      iex> messages = [%{role: "user", content: "Tell me a story"}]
       iex> provider |> Roda.LLM.chat_completion_stream(messages) |> Enum.each(fn
       ...>   {:chunk, text} -> IO.write(text)
-      ...>   {:done} -> IO.puts("Done!")
-      ...>   {:error, reason} -> IO.puts("Error: reason")
+      ...>   {:done} -> IO.puts("\\nDone!")
+      ...>   {:error, reason} -> IO.puts("Error: {inspect(reason)}")
       ...> end)
   """
   def chat_completion_stream(%Provider{} = provider, messages) do
@@ -234,6 +332,7 @@ defmodule Roda.LLM do
     |> Stream.concat([{:done}])
   end
 
+  # Parses SSE data and extracts chunks from the LLM stream response
   defp parse_and_extract_chunks(data, adapter) do
     data
     |> String.split("\n")
@@ -254,11 +353,43 @@ defmodule Roda.LLM do
     end)
   end
 
+  @doc """
+  Gets the adapter module for the given provider.
+
+  ## Parameters
+    - `provider`: The Provider struct
+
+  ## Returns
+    - Adapter configuration map with `:id` and `:module` keys
+
+  ## Example
+
+      iex> provider = %Roda.LLM.Provider{provider_type: :openai}
+      iex> Roda.LLM.get_adapter(provider)
+      %{id: :openai, module: Roda.LLM.Adapters.OpenAI}
+  """
   def get_adapter(provider) do
     list_adapter()
     |> Enum.find(&(Map.get(&1, :id) == provider.provider_type))
   end
 
+  @doc """
+  Lists all available LLM adapters.
+
+  Discovers all adapter modules in the `Roda.LLM.Adapters` namespace
+  and returns their default configurations.
+
+  ## Returns
+    - List of adapter configuration maps
+
+  ## Example
+
+      iex> Roda.LLM.list_adapter()
+      [
+        %{id: :openai, module: Roda.LLM.Adapters.OpenAI, ...},
+        %{id: :anthropic, module: Roda.LLM.Adapters.Anthropic, ...}
+      ]
+  """
   def list_adapter() do
     adapters()
     |> Enum.map(fn module ->
@@ -266,6 +397,7 @@ defmodule Roda.LLM do
     end)
   end
 
+  # Discovers all adapter modules in the application
   defp adapters() do
     :application.get_key(:roda, :modules)
     |> then(fn
