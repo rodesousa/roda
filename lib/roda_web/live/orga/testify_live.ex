@@ -83,7 +83,7 @@ defmodule RodaWeb.Orga.TestifyLive do
 
     socket =
       socket
-      |> put_flash(:info, gettext("Recording saved successfully! Processing your testimony..."))
+      # |> put_flash(:info, gettext("Delete"))
       |> assign(conversation_id: nil, recording_state: :idle)
 
     {:noreply, socket}
@@ -117,7 +117,6 @@ defmodule RodaWeb.Orga.TestifyLive do
 
     socket =
       socket
-      |> put_flash(:info, gettext("Recording saved successfully! Processing your testimony..."))
       |> assign(conversation_id: nil)
 
     {:noreply, socket}

@@ -19,6 +19,10 @@ defmodule Roda.LLM.Adapters.Openai do
     "#{p.api_base_url}/v1/models"
   end
 
+  def embeddings(%Provider{} = p) do
+    "#{p.api_base_url}/v1/embeddings"
+  end
+
   def chat_url(%Provider{} = p) do
     "#{p.api_base_url}/v1/chat/completions"
   end

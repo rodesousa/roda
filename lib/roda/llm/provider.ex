@@ -13,6 +13,7 @@ defmodule Roda.LLM.Provider do
   - `:model` - Default model to use (e.g., "gpt-4o", "claude-3-5-sonnet")
   - `:is_active` - Whether this provider is currently active
   - `:config` - JSON map for provider-specific options (temperature, max_tokens, etc.)
+  - :type - ???
   """
 
   use Ecto.Schema
@@ -45,7 +46,7 @@ defmodule Roda.LLM.Provider do
     |> update_change(:api_base_url, &String.trim/1)
     |> update_change(:model, &String.trim/1)
     |> update_change(:api_key, &String.trim/1)
-    |> validate_inclusion(:type, ["chat", "audio"])
+    |> validate_inclusion(:type, ["chat", "audio", "embedding"])
   end
 
   defp required(),

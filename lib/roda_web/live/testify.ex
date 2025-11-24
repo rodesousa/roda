@@ -109,7 +109,7 @@ defmodule RodaWeb.Testify do
         # |> Oban.insert!()
 
         socket
-        |> put_flash(:info, "Testimony submitted successfully! Processing your content...")
+        |> put_flash(:info, "Testimony submitted successfully!")
         |> assign(text_content: "")
         |> push_event("reset-form", %{})
     end

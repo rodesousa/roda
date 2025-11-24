@@ -44,3 +44,6 @@ backup:
 db-restore:
 	@docker cp backup.sql $(PG_NAME):/backup.sql 
 	@docker exec -it $(PG_NAME) bash -c "psql -U $(PG_USER) $(PG_DB) -h localhost < backup.sql"
+
+db-exec:
+	@docker exec -it $(PG_NAME) bash -c "bash"
