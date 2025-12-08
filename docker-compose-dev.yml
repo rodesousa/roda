@@ -33,19 +33,19 @@ services:
       - ./priv/repo/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     ports:
       - "127.0.0.1:${POSTGRES_PORT}:5432"
-  memgraph:
-    image: memgraph/memgraph-mage:3.5.2
-    container_name: memgraph
-    environment:
-      MEMGRAPH_USER: ${MEMGRAPH_USER}
-      MEMGRAPH_PASSWORD: ${MEMGRAPH_PASSWORD}
-    volumes:
-      - memgraph-data:/var/lib/memgraph
-    ports:
-      - "127.0.0.1:7687:7687"
-    networks:
-      - roda-network
-    restart: unless-stopped
+  # memgraph:
+  #   image: memgraph/memgraph-mage:3.5.2
+  #   container_name: memgraph
+  #   environment:
+  #     MEMGRAPH_USER: ${MEMGRAPH_USER}
+  #     MEMGRAPH_PASSWORD: ${MEMGRAPH_PASSWORD}
+  #   volumes:
+  #     - memgraph-data:/var/lib/memgraph
+  #   ports:
+  #     - "127.0.0.1:7687:7687"
+  #   networks:
+  #     - roda-network
+  #   restart: unless-stopped
   qdrant:
     image: qdrant/qdrant:latest
     container_name: qdrant
@@ -68,7 +68,7 @@ volumes:
   qdrant_data:
   roda-pg:
   minio_data:
-  memgraph-data:
+  # memgraph-data:
 
 networks:
   roda-network:
