@@ -7,3 +7,4 @@ alias Roda.Accounts.{User, PlatformAdmin, Scope}
 alias Roda.Questions.{QuestionResponse, Question}
 alias Roda.Invite.InviteAccessToken
 alias Roda.Workers.Jobs
+alias Roda.Graph.{Node, Edge, Sources, MetadataEdges, MetadataNodes}

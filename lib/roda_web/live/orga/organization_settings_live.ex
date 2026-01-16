@@ -10,45 +10,24 @@ defmodule RodaWeb.Orga.OrganizationSettingsLive do
   alias Roda.Accounts.User
   alias Roda.Organizations.OrganizationMembership
 
-  @tabs ["users", "audio", "chat", "general"]
+  @tabs ["users", "audio", "chat", "general", "embedding"]
 
   @impl true
   def mount(_, _session, socket) do
     ass = socket.assigns
-
     adapters = LLM.list_adapter()
+
     adapters_option = Enum.map(adapters, &{&1.id, &1.id})
     audio_provider = Organizations.get_provider_by_organization(ass.current_scope, "audio")
     chat_provider = Organizations.get_provider_by_organization(ass.current_scope, "chat")
 
+    embedding_provider =
+      Organizations.get_provider_by_organization(ass.current_scope, "embedding")
+
     default_config = Roda.LLM.Adapters.Openai.default_config()
-
-    chat_form =
-      case chat_provider do
-        nil ->
-          Provider.changeset(%Provider{}, %{
-            provider_type: default_config.id,
-            api_base_url: default_config.api_base_url
-          })
-          |> to_form()
-
-        chat ->
-          Provider.changeset(chat, %{}) |> to_form()
-      end
-
-    audio_form =
-      case audio_provider do
-        nil ->
-          Provider.changeset(%Provider{}, %{
-            provider_type: default_config.id,
-            api_base_url: default_config.api_base_url,
-            type: "audio"
-          })
-          |> to_form()
-
-        audio ->
-          Provider.changeset(audio, %{}) |> to_form()
-      end
+    chat_form = provider_changeset(chat_provider, default_config, "chat")
+    audio_form = provider_changeset(audio_provider, default_config, "audio")
+    embedding_form = provider_changeset(embedding_provider, default_config, "embedding")
 
     safe_provider = fn
       nil ->
@@ -59,17 +38,20 @@ defmodule RodaWeb.Orga.OrganizationSettingsLive do
     end
 
     safe_audio_provider = safe_provider.(audio_provider)
-    safe_chat_provider_provider = safe_provider.(chat_provider)
+    safe_chat_provider = safe_provider.(chat_provider)
+    safe_embedding_provider = safe_provider.(embedding_provider)
 
     socket =
       socket
       |> assign(
         adapters_option: adapters_option,
         adapters: adapters,
-        chat_provider: safe_chat_provider_provider,
+        chat_provider: safe_chat_provider,
         audio_provider: safe_audio_provider,
+        embedding_provider: safe_embedding_provider,
         chat_form: chat_form,
         audio_form: audio_form,
+        embedding_form: embedding_form,
         role_form: to_form(%{}),
         user_to_delete: nil,
         user_to_role_changing: nil,
@@ -80,6 +62,21 @@ defmodule RodaWeb.Orga.OrganizationSettingsLive do
       |> assign_orga_form(socket.assigns.current_scope.organization)
 
     {:ok, socket}
+  end
+
+  def provider_changeset(provider, config, type) do
+    case provider do
+      nil ->
+        Provider.changeset(%Provider{}, %{
+          provider_type: config.id,
+          api_base_url: config.api_base_url,
+          type: type
+        })
+        |> to_form()
+
+      provider ->
+        Provider.changeset(provider, %{}) |> to_form()
+    end
   end
 
   defp assign_orga_form(socket, orga) do
@@ -129,6 +126,17 @@ defmodule RodaWeb.Orga.OrganizationSettingsLive do
 
     socket =
       case p["submit"] do
+        "save_embedding" ->
+          changeset =
+            Provider.changeset(%Provider{}, %{
+              model: "",
+              type: "embedding",
+              provider_type: provider.id,
+              api_base_url: provider.api_base_url
+            })
+
+          assign(socket, embedding_form: to_form(changeset))
+
         "save_audio" ->
           changeset =
             Provider.changeset(%Provider{}, %{
@@ -264,6 +272,38 @@ defmodule RodaWeb.Orga.OrganizationSettingsLive do
   end
 
   @impl true
+  def handle_event("save_embedding", %{"provider" => provider, "action" => "test"}, socket) do
+    %{current_scope: scope} = ass = socket.assigns
+
+    socket =
+      with true <- scope.membership.role == "admin" do
+        args =
+          Map.merge(
+            %{"organization_id" => scope.organization.id, "type" => "embedding"},
+            provider
+          )
+
+        case Provider.changeset(ass.chat_provider, args) do
+          %{valid?: true} = changeset ->
+            msg = {:warn, gettext("The model could not be verified.")}
+            test_errors = Map.put(ass.test_errors, :embedding, msg)
+            changeset = %{changeset | action: :validate}
+            assign(socket, test_errors: test_errors, embedding_form: to_form(changeset))
+
+          changeset ->
+            changeset = %{changeset | action: :validate}
+            assign(socket, chat_form: to_form(changeset))
+        end
+      else
+        _ ->
+          socket
+          |> put_flash(:error, gettext("You are not authorized"))
+      end
+
+    {:noreply, socket}
+  end
+
+  @impl true
   def handle_event("save_chat", %{"provider" => provider, "action" => "test"}, socket) do
     %{current_scope: scope} = ass = socket.assigns
 
@@ -297,6 +337,46 @@ defmodule RodaWeb.Orga.OrganizationSettingsLive do
   end
 
   ### SAVE CONFIGURATION
+  @impl true
+  def handle_event("save_embedding", %{"provider" => provider_args, "action" => "save"}, socket) do
+    %{current_scope: scope} = ass = socket.assigns
+
+    socket =
+      with true <- scope.membership.role == "admin" do
+        args =
+          Map.merge(
+            %{"organization_id" => scope.organization.id, "type" => "embedding"},
+            provider_args
+          )
+
+        case Provider.changeset(ass.embedding_provider, args) do
+          %{valid?: true} = changeset ->
+            provider =
+              if ass.embedding_provider.id,
+                do: Repo.update!(changeset),
+                else: Repo.insert!(changeset)
+
+            assign(socket,
+              embedding_provider: provider,
+              embedding_form: to_form(changeset),
+              test_errors: %{
+                ass.test_errors
+                | embedding: {:ok, gettext("Configuration successfully saved!")}
+              }
+            )
+
+          changeset ->
+            changeset = %{changeset | action: :validate}
+            assign(socket, embedding_form: to_form(changeset))
+        end
+      else
+        _ ->
+          socket
+          |> put_flash(:error, gettext("You are not authorized"))
+      end
+
+    {:noreply, socket}
+  end
 
   @impl true
   def handle_event("save_audio", %{"provider" => provider_args, "action" => "save"}, socket) do
@@ -540,6 +620,16 @@ defmodule RodaWeb.Orga.OrganizationSettingsLive do
   end
 
   defp provider_form(assigns) do
+    # Remove voyage in audio & chat provider
+    assigns =
+      case assigns.submit do
+        "save_embedding" ->
+          assigns
+
+        _ ->
+          assign(assigns, options: Enum.filter(assigns.options, &(elem(&1, 0) != "voyage")))
+      end
+
     ~H"""
     <.form
       :let={f}

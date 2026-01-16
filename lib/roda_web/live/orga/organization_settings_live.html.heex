@@ -251,6 +251,32 @@
           submit="save_chat"
         />
       </div>
+      <input
+        :if={@current_scope.membership.role == "admin"}
+        type="radio"
+        name="my_tabs_3"
+        class="tab"
+        aria-label={gettext("Embedding")}
+        phx-click="tab"
+        phx-value-tab="embedding"
+        checked={@tab == "embedding"}
+      />
+      <div class="tab-content bg-base-100 border-base-300 p-6">
+        <div class="alert alert-info mb-6">
+          <span>
+            {gettext(
+              "Chat provider is used for AI-powered conversations in the Prompt and KPI sections."
+            )}
+          </span>
+        </div>
+        <.provider_form
+          provider={@embedding_provider}
+          options={@adapters_option}
+          form={@embedding_form}
+          error={@test_errors.embedding}
+          submit="save_embedding"
+        />
+      </div>
     </div>
   </RodaWeb.Layouts.page_content>
 </RodaWeb.Layouts.page>

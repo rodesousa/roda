@@ -1,0 +1,320 @@
+<.modal id="templates-modal">
+  <div class="space-y-4">
+    <.module_modal
+      module={@selected_module}
+      templates={RodaWeb.Lucille.Module.template_prompt(@selected_module)}
+    />
+  </div>
+</.modal>
+
+<!-- Customize Modal -->
+<.modal id="customize-modal">
+  <div class="space-y-4">
+    <div class="flex items-center gap-2">
+      <button phx-click="back_to_templates" class="btn btn-ghost btn-sm btn-circle">
+        <.icon name="hero-arrow-left" class="w-4 h-4" />
+      </button>
+      <h2 class="text-xl font-bold">{gettext("Créer un rapport")}</h2>
+    </div>
+
+    <div>
+      <label class="label">
+        <span class="label-text font-medium">
+          {gettext("Décrivez le rapport que vous souhaitez créer")}
+        </span>
+      </label>
+      <.form
+        :let={f}
+        id="prompt"
+        for={@prompt_form}
+        phx-submit="generate_analysis"
+      >
+        <.input
+          field={f["prompt_title"]}
+          placeholder={gettext("Title")}
+        />
+        <.input
+          type="textarea"
+          field={f["prompt"]}
+          placeholder={gettext("Décrivez votre rapport...")}
+        />
+
+        <div class="flex justify-end">
+          <.button>
+            {gettext("Générer")}
+          </.button>
+        </div>
+      </.form>
+    </div>
+  </div>
+</.modal>
+
+<!-- Main 3-column layout -->
+<div class="flex h-screen bg-base-100">
+  <!-- Sources Panel (left) -->
+  <div :if={false} class="w-72 border-r border-base-300 p-4 flex flex-col">
+    <h3 class="font-semibold mb-2">{gettext("Sources")}</h3>
+    <p class="text-xs text-base-content/60 mb-4">
+      {length(@done_sources)} {gettext("processed sources")}
+    </p>
+
+    <div class="flex-1 overflow-y-auto space-y-2">
+      <div
+        :for={source <- @done_sources}
+        class="card card-compact bg-base-200"
+      >
+        <div class="card-body p-2">
+          <p class="font-medium text-sm truncate">
+            {source.city || gettext("Unknown city")}
+          </p>
+          <p class="text-xs text-base-content/60 truncate">
+            {source.department || gettext("N/A")} · {source.region || gettext("N/A")}
+          </p>
+        </div>
+      </div>
+
+      <div :if={@done_sources == []} class="text-center text-base-content/50 py-8">
+        <.icon name="hero-document-text" class="w-8 h-8 mx-auto mb-2 opacity-50" />
+        <p class="text-sm">{gettext("No processed sources")}</p>
+      </div>
+    </div>
+  </div>
+  <div class="w-72 border-r border-base-300 p-4 flex flex-col">
+    <h3 class="font-semibold mb-2">{gettext("Raports")}</h3>
+
+    <div class="flex-1 overflow-y-auto space-y-2">
+      <.link
+        :for={rapport <- @rapports}
+        navigate={
+          ~p"/orgas/#{@current_scope.organization}/projects/#{@current_scope.project}/lucille2/#{rapport.id}"
+        }
+        class={["card card-compact bg-base-200 hover:bg-gray-200 cursor-pointer"]}
+      >
+        <div class="card-body p-2">
+          <p class="font-medium text-sm truncate">
+            {rapport.name}
+          </p>
+        </div>
+      </.link>
+    </div>
+  </div>
+  <!-- Discussion Panel (center) -->
+  <div class="flex-1 flex flex-col">
+    <div class="border-b border-base-300 p-4">
+      <h3 class="font-semibold">{gettext("Discussion")}</h3>
+    </div>
+
+    <%= case @active_module do %>
+      <% :chat -> %>
+        <!-- Step indicator -->
+        <div :if={@step && @step != :done} class="px-4 py-2 bg-base-200">
+          <div class="flex items-center gap-2 text-sm text-base-content/70">
+            <span class="loading loading-spinner loading-sm"></span>
+            <span>{step_label(@step)}</span>
+            <span :if={@step_data[:themes]} class="badge badge-ghost badge-sm">
+              {length(@step_data[:themes])} {gettext("themes")}
+            </span>
+            <span :if={@step_data[:quotes_count]} class="badge badge-ghost badge-sm">
+              {@step_data[:quotes_count]} {gettext("testimonies")}
+            </span>
+          </div>
+        </div>
+        
+<!-- Messages -->
+        <div class="flex-1 overflow-y-auto p-4 space-y-4" id="messages-container">
+          <%= if @messages == [] and not @is_streaming do %>
+            <div class="text-center text-base-content/50 mt-8">
+              <.icon name="hero-chat-bubble-left-right" class="w-12 h-12 mx-auto mb-2 opacity-50" />
+              <p>{gettext("Commencez une conversation ou générez un rapport")}</p>
+            </div>
+          <% end %>
+
+          <%= for message <- @messages do %>
+            <div class={[
+              "chat",
+              if(message.role == "user", do: "chat-end", else: "chat-start")
+            ]}>
+              <div
+                id={"message-#{message.id}"}
+                class="chat-bubble prose prose-sm max-w-none"
+                phx-hook="MarkdownCitations"
+                data-content={message.content}
+                data-citation-map="{}"
+                data-modals-html=""
+              >
+              </div>
+            </div>
+          <% end %>
+          
+<!-- Streaming content -->
+          <%= if @is_streaming and @streaming_content != "" do %>
+            <div class="chat chat-start">
+              <div
+                id="streaming-content"
+                class="chat-bubble prose prose-sm max-w-none"
+                phx-hook="MarkdownCitations"
+                data-content={@streaming_content}
+                data-citation-map="{}"
+                data-modals-html=""
+                phx-update="ignore"
+              >
+                <span class="loading loading-dots loading-xs"></span>
+              </div>
+            </div>
+          <% end %>
+
+          <%= if @is_streaming and @streaming_content == "" do %>
+            <div class="chat chat-start">
+              <div class="chat-bubble">
+                <span class="loading loading-dots loading-sm"></span>
+              </div>
+            </div>
+          <% end %>
+        </div>
+
+        <div class="border-t border-base-300 p-4">
+          <form phx-submit="generate_rapport" class="flex gap-2">
+            <.input
+              type="textarea"
+              name="message"
+              value={@input_value}
+              placeholder={gettext("Commencez à écrire...")}
+              disabled={@is_streaming}
+              class="flex-1 textarea textarea-bordered"
+              rows="2"
+            />
+            <.button class="btn btn-primary self-end" disabled={@is_streaming}>
+              <%= if @is_streaming do %>
+                <span class="loading loading-spinner loading-sm"></span>
+              <% else %>
+                <.icon name="hero-paper-airplane" class="w-5 h-5" />
+              <% end %>
+            </.button>
+          </form>
+        </div>
+      <% :rapport -> %>
+        <.live_component
+          module={RodaWeb.Lucille2.RapportComponent}
+          id="rapport-view"
+          rapport_id={@rapport_id}
+        />
+      <% :grid -> %>
+        <.live_component
+          module={RodaWeb.Lucille2.GridComponent}
+          id="grid-view"
+          rapport_id={@rapport_id}
+        />
+      <% :analysis -> %>
+        <.live_component
+          module={RodaWeb.Lucille.Component.AnalysisComponent}
+          id="analysis-view"
+          analysis={@selected_analysis}
+        />
+    <% end %>
+  </div>
+  
+<!-- Studio Panel (right) -->
+  <div class="w-96 border-l border-base-300 p-4">
+    <h3 class="font-semibold mb-4">{gettext("Studio")}</h3>
+
+    <div class="grid grid-cols-2 gap-3">
+      <button
+        phx-click="open_module"
+        phx-value-module="theme"
+        class="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-purple-200 cursor-pointer transition-colors bg-purple-100"
+      >
+        <.icon name="hero-document-text" class="w-5 h-5" />
+        <div class="flex-1 text-left">
+          <div class="font-medium">{gettext("Themes")}</div>
+        </div>
+      </button>
+      <button
+        phx-click="open_module"
+        phx-value-module="polarite"
+        class="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-red-200 cursor-pointer transition-colors bg-red-100"
+      >
+        <.icon name="hero-document-text" class="w-5 h-5" />
+        <div class="flex-1 text-left">
+          <div class="font-medium">{gettext("Polarité")}</div>
+        </div>
+      </button>
+      <button
+        phx-click="open_module"
+        phx-value-module="main_idea"
+        class="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-blue-200 cursor-pointer transition-colors bg-blue-100"
+      >
+        <.icon name="hero-document-text" class="w-5 h-5" />
+        <div class="flex-1 text-left">
+          <div class="font-medium">{gettext("Idée principal")}</div>
+        </div>
+      </button>
+      <button
+        phx-click="open_module"
+        phx-value-module="discussion"
+        class="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-green-200 cursor-pointer transition-colors bg-green-100"
+      >
+        <.icon name="hero-document-text" class="w-5 h-5" />
+        <div class="flex-1 text-left">
+          <div class="font-medium">{gettext("Discussion")}</div>
+        </div>
+      </button>
+      <button
+        phx-click="open_module"
+        phx-value-module="discussion"
+        class="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-green-200 cursor-pointer transition-colors bg-green-100"
+      >
+        <.icon name="hero-document-text" class="w-5 h-5" />
+        <div class="flex-1 text-left">
+          <div class="font-medium">{gettext("Avoir des stats")}</div>
+        </div>
+      </button>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="text-sm font-medium mb-2">{gettext("Modules")}</div>
+    <div class="space-y-1">
+      <!-- Rapport button (only if rapport_id exists) -->
+      <button
+        :if={@rapport_id}
+        phx-click="switch_module"
+        phx-value-module="rapport"
+        class={"w-full flex items-center gap-2 p-2 rounded-lg text-left text-sm transition-colors #{if @active_module == :rapport, do: "bg-primary text-primary-content", else: "hover:bg-base-200"}"}
+      >
+        <.icon name="hero-document-text" class="w-4 h-4" />
+        <span>{gettext("Rapport")}</span>
+      </button>
+      
+<!-- Grid button (only if rapport_id exists) -->
+      <button
+        :if={@rapport_id}
+        phx-click="switch_module"
+        phx-value-module="grid"
+        class={"w-full flex items-center gap-2 p-2 rounded-lg text-left text-sm transition-colors #{if @active_module == :grid, do: "bg-primary text-primary-content", else: "hover:bg-base-200"}"}
+      >
+        <.icon name="hero-table-cells" class="w-4 h-4" />
+        <span>{gettext("Grid")}</span>
+      </button>
+      <!-- Pending analysis (ghost module with spinner) -->
+      <div
+        :if={@pending_analysis}
+        class="w-full flex items-center gap-2 p-2 rounded-lg text-left text-sm bg-base-200 opacity-50 cursor-not-allowed"
+      >
+        <span class="loading loading-spinner loading-xs"></span>
+        <span>{@pending_analysis.title}</span>
+      </div>
+      
+<!-- Existing analyses (clickable) -->
+      <%= for analysis <- @analysis do %>
+        <button
+          phx-click="select_analysis"
+          phx-value-id={analysis.id}
+          class={"w-full flex items-center gap-2 p-2 rounded-lg text-left text-sm transition-colors #{if @selected_analysis && @selected_analysis.id == analysis.id, do: "bg-primary text-primary-content", else: "hover:bg-base-200"}"}
+        >
+          <.icon name="hero-document-text" class="w-4 h-4" />
+          <span>{analysis.metadata["title"]}</span>
+        </button>
+      <% end %>
+    </div>
+  </div>
+</div>

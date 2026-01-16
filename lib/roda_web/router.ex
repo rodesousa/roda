@@ -47,6 +47,30 @@ defmodule RodaWeb.Router do
 
       live "/orgas/:orga_id/projects/:project_id/questions/:question_id/themes",
            Orga.Question.ThemesEvolutionLive
+
+      live "/orgas/:orga_id/projects/:project_id/lucille2", Lucille2Live
+      live "/orgas/:orga_id/projects/:project_id/lucille2/:rapport_id", Lucille2Live
+
+      live "/orgas/:orga_id/projects/:project_id/lucille3", Lucille3Live
+      live "/orgas/:orga_id/projects/:project_id/lucille3/:session_id", Lucille3Live
+
+      live "/orgas/:orga_id/projects/:project_id/lucille4", Lucille4Live
+      live "/orgas/:orga_id/projects/:project_id/lucille4/:session_id", Lucille4Live
+
+      live "/orgas/:orga_id/projects/:project_id/lucille5", Lucille5Live
+      live "/orgas/:orga_id/projects/:project_id/lucille5/:session_id", Lucille5Live
+
+      live "/orgas/:orga_id/projects/:project_id/lucille6", Lucille6Live
+      live "/orgas/:orga_id/projects/:project_id/lucille6/:session_id", Lucille6Live
+
+      live "/orgas/:orga_id/projects/:project_id/lucille7", Lucille7Live
+      live "/orgas/:orga_id/projects/:project_id/lucille7/:session_id", Lucille7Live
+
+      live "/orgas/:orga_id/projects/:project_id/lucille8", Lucille8Live
+      live "/orgas/:orga_id/projects/:project_id/lucille8/:session_id", Lucille8Live
+
+      live "/orgas/:orga_id/projects/:project_id/lucille9", Lucille9Live
+      live "/orgas/:orga_id/projects/:project_id/lucille9/:session_id", Lucille9Live
     end
   end
 
@@ -64,6 +88,14 @@ defmodule RodaWeb.Router do
     pipe_through :api
 
     post "/chunks/upload", ChunkController, :upload
+  end
+
+  # Export routes (CSV, PDF)
+  scope "/export", RodaWeb do
+    pipe_through [:browser, :require_authenticated_user]
+
+    get "/csv", ExportController, :csv
+    get "/pdf", ExportController, :pdf
   end
 
   # Enable LiveDashboard and Swoosh mailbox preview in development
@@ -92,6 +124,9 @@ defmodule RodaWeb.Router do
       on_mount: [{RodaWeb.UserAuth, :require_authenticated}] do
       # live "/users/settings", UserLive.Settings, :edit
 
+      live "/lucille", LucilleLive
+      live "/lucille/:rapport_id", LucilleLive
+      live "/lucille/:rapport_id/grid", LucilleGridLive
       live "/", OrgasLive
       live "/users/settings", UserLive.Settings, :edit
       # live "/users/settings/confirm-email/:token", UserLive.Settings, :confirm_email

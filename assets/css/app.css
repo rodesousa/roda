@@ -113,14 +113,26 @@
 .prose {
   & h1 {
     @apply text-3xl font-bold mt-6 mb-4;
+    text-transform: lowercase;
+    &::first-letter {
+      text-transform: uppercase;
+    }
   }
 
   & h2 {
     @apply text-2xl font-bold mt-5 mb-3;
+    text-transform: lowercase;
+    &::first-letter {
+      text-transform: uppercase;
+    }
   }
 
   & h3 {
     @apply text-xl font-semibold mt-4 mb-2;
+    text-transform: lowercase;
+    &::first-letter {
+      text-transform: uppercase;
+    }
   }
 
   & p {

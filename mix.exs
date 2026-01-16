@@ -47,7 +47,7 @@ defmodule Roda.MixProject do
       {:postgrex, ">= 0.0.0"},
       {:phoenix_html, "~> 4.1"},
       {:phoenix_live_reload, "~> 1.2", only: :dev},
-      {:dotenvy, "~> 0.8.0"},
+      {:dotenvy, "~> 1.1.0"},
       {:phoenix_live_view, "~> 1.1.0"},
       {:lazy_html, ">= 0.1.0", only: :test},
       {:phoenix_live_dashboard, "~> 0.8.3"},
@@ -94,7 +94,18 @@ defmodule Roda.MixProject do
       # qrcode
       {:eqrcode, "~> 0.2.1"},
       {:floki, "~> 0.38.0"},
-      {:tidewave, "~> 0.5", only: :dev}
+      {:tidewave, "~> 0.5", only: :dev},
+      {:qdrant, "~> 0.0.8"},
+      {:docxelixir, "~> 1.0.0"},
+      {:pdf_extractor, "~> 0.5.0"},
+      {:req_llm, "~> 1.0"},
+      {:pythonx, "~> 0.4.0"},
+      {:nx, "~> 0.9"},
+      # Export CSV/PDF
+      {:nimble_csv, "~> 1.2"},
+      {:chromic_pdf, "~> 1.17"},
+      # In-memory cache with TTL
+      {:cachex, "~> 4.0"}
     ]
   end
 

@@ -30,7 +30,8 @@ config :roda, Oban,
     embedding: 50,
     entity_extraction: 50,
     audio_transcribe: 50,
-    question: 50
+    question: 50,
+    analysis: 2
   ],
   repo: Roda.Repo
 
@@ -65,7 +66,7 @@ config :esbuild,
   version: "0.25.4",
   roda: [
     args:
-      ~w(js/app.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/* --alias:@=.),
+      ~w(js/app.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/* --alias:@=. --loader:.png=file --loader:.svg=file),
     cd: Path.expand("../assets", __DIR__),
     env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
   ]
@@ -88,6 +89,12 @@ config :logger, :default_formatter,
 
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
+
+config :qdrant,
+  database_url: "http://localhost",
+  port: 6333,
+  api_key: "",
+  interface: "rest"
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

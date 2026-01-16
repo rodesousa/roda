@@ -1,0 +1,249 @@
+import * as d3 from "d3";
+
+const FranceMap = {
+  async mounted() {
+    const entries = JSON.parse(this.el.dataset.entries || "[]");
+    this.currentView = this.el.dataset.view || "department";
+
+    // Load both GeoJSON files
+    const [departments, regions] = await Promise.all([
+      d3.json("/geo/departements.json"),
+      d3.json("/geo/regions.json")
+    ]);
+
+    this.geoData = {
+      department: departments,
+      region: regions
+    };
+
+    this.setupMap();
+    this.setupZoom();
+    this.createZoomControls();
+    this.render(entries, this.currentView);
+
+    // Handle view change from LiveView
+    this.handleEvent("change-map-view", ({ view, entries }) => {
+      this.currentView = view;
+      this.resetZoom();
+      this.render(entries, view);
+    });
+
+    // Handle data updates
+    this.handleEvent("map-data", ({ entries }) => {
+      this.render(entries, this.currentView);
+    });
+  },
+
+  setupMap() {
+    const rect = this.el.getBoundingClientRect();
+    this.width = rect.width || 800;
+    this.height = rect.height || 600;
+
+    this.svg = d3.select(this.el)
+      .append("svg")
+      .attr("viewBox", `0 0 ${this.width} ${this.height}`)
+      .style("width", "100%")
+      .style("height", "100%")
+      .style("cursor", "grab");
+
+    // Group for map paths (will be transformed by zoom)
+    this.mapGroup = this.svg.append("g").attr("class", "map-paths");
+    this.createTooltip();
+  },
+
+  setupZoom() {
+    const self = this;
+
+    this.zoom = d3.zoom()
+      .scaleExtent([1, 8])  // Min 1x, Max 8x zoom
+      .on("zoom", (event) => {
+        self.mapGroup.attr("transform", event.transform);
+      })
+      .on("start", () => {
+        self.svg.style("cursor", "grabbing");
+      })
+      .on("end", () => {
+        self.svg.style("cursor", "grab");
+      });
+
+    this.svg.call(this.zoom);
+
+    // Double-click to reset zoom
+    this.svg.on("dblclick.zoom", () => {
+      this.resetZoom();
+    });
+  },
+
+  createZoomControls() {
+    const controls = d3.select(this.el)
+      .append("div")
+      .attr("class", "zoom-controls")
+      .style("position", "absolute")
+      .style("top", "10px")
+      .style("right", "10px")
+      .style("display", "flex")
+      .style("flex-direction", "column")
+      .style("gap", "4px")
+      .style("z-index", "1000");
+
+    const self = this;
+
+    // Zoom in button
+    controls.append("button")
+      .attr("class", "btn btn-sm btn-square btn-ghost bg-base-100 shadow")
+      .html('<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" /></svg>')
+      .on("click", () => self.zoomIn());
+
+    // Zoom out button
+    controls.append("button")
+      .attr("class", "btn btn-sm btn-square btn-ghost bg-base-100 shadow")
+      .html('<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 12H4" /></svg>')
+      .on("click", () => self.zoomOut());
+
+    // Reset button
+    controls.append("button")
+      .attr("class", "btn btn-sm btn-square btn-ghost bg-base-100 shadow")
+      .attr("title", "Reset zoom")
+      .html('<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" /></svg>')
+      .on("click", () => self.resetZoom());
+
+    this.zoomControls = controls;
+  },
+
+  zoomIn() {
+    this.svg.transition().duration(300).call(this.zoom.scaleBy, 1.5);
+  },
+
+  zoomOut() {
+    this.svg.transition().duration(300).call(this.zoom.scaleBy, 0.67);
+  },
+
+  resetZoom() {
+    this.svg.transition().duration(300).call(this.zoom.transform, d3.zoomIdentity);
+  },
+
+  getProjection(view) {
+    // Adjust scale based on view (regions need less zoom)
+    const scale = view === "region" ? 2600 : 2800;
+
+    return d3.geoConicConformal()
+      .center([2.454071, 46.279229])
+      .scale(scale)
+      .translate([this.width / 2, this.height / 2]);
+  },
+
+  createTooltip() {
+    this.tooltip = d3.select(this.el)
+      .append("div")
+      .attr("class", "map-tooltip")
+      .style("position", "absolute")
+      .style("visibility", "hidden")
+      .style("background", "rgba(0,0,0,0.8)")
+      .style("color", "white")
+      .style("padding", "8px 12px")
+      .style("border-radius", "4px")
+      .style("font-size", "14px")
+      .style("pointer-events", "none")
+      .style("z-index", "1000");
+  },
+
+  // Normalize name for matching (handles accents, hyphens, apostrophes)
+  normalize(name) {
+    if (!name) return "";
+    return name
+      .trim()
+      .toLowerCase()
+      .normalize("NFD").replace(/[\u0300-\u036f]/g, "") // Remove accents
+      .replace(/[-']/g, " ")  // Replace hyphens and apostrophes with spaces
+      .replace(/\s+/g, " ");  // Collapse multiple spaces
+  },
+
+  render(entries, view) {
+    const geo = this.geoData[view];
+    const field = view === "region" ? "region" : "department";
+
+    // Count by field (department or region name)
+    const counts = {};
+    entries.forEach(e => {
+      if (e[field]) {
+        const key = this.normalize(e[field]);
+        counts[key] = (counts[key] || 0) + 1;
+      }
+    });
+
+    const maxCount = d3.max(Object.values(counts)) || 1;
+    const colorScale = d3.scaleSequential()
+      .domain([0, maxCount])
+      .interpolator(d3.interpolateBlues);
+
+    // Helper to get count by name
+    const getCount = (nom) => {
+      if (!nom) return 0;
+      return counts[this.normalize(nom)] || 0;
+    };
+
+    // Update projection
+    const projection = this.getProjection(view);
+    const pathGenerator = d3.geoPath().projection(projection);
+
+    const self = this;
+
+    // Bind data and render with transition
+    const paths = this.mapGroup
+      .selectAll("path")
+      .data(geo.features, d => d.properties.code);
+
+    // Exit old elements
+    paths.exit()
+      .transition()
+      .duration(200)
+      .style("opacity", 0)
+      .remove();
+
+    // Enter + Update
+    paths.enter()
+      .append("path")
+      .style("opacity", 0)
+      .merge(paths)
+      .transition()
+      .duration(300)
+      .style("opacity", 1)
+      .attr("d", pathGenerator)
+      .attr("stroke", "#333")
+      .attr("stroke-width", 0.5)
+      .attr("fill", d => {
+        const count = getCount(d.properties.nom);
+        return count === 0 ? "#f0f0f0" : colorScale(count);
+      });
+
+    // Update event handlers (after transition)
+    setTimeout(() => {
+      this.mapGroup
+        .selectAll("path")
+        .on("mouseover", function(event, d) {
+          const count = getCount(d.properties.nom);
+          d3.select(this).attr("stroke-width", 2).attr("stroke", "#000");
+          self.tooltip
+            .style("visibility", "visible")
+            .html(`<strong>${d.properties.nom}</strong><br/>${count} occurrence(s)`);
+        })
+        .on("mousemove", function(event) {
+          const rect = self.el.getBoundingClientRect();
+          self.tooltip
+            .style("left", (event.clientX - rect.left + 10) + "px")
+            .style("top", (event.clientY - rect.top - 10) + "px");
+        })
+        .on("mouseout", function() {
+          d3.select(this).attr("stroke-width", 0.5).attr("stroke", "#333");
+          self.tooltip.style("visibility", "hidden");
+        });
+    }, 350);
+  },
+
+  destroyed() {
+    if (this.tooltip) this.tooltip.remove();
+    if (this.zoomControls) this.zoomControls.remove();
+  }
+};
+
+export default FranceMap;

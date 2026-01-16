@@ -12,7 +12,7 @@ purge:
 	@docker compose -f ./docker-compose-dev.yml  down -v
 
 server:
-	@iex -S mix phx.server
+	@iex --name roda@127.0.0.1 --cookie roda -S mix phx.server
 
 ecto_migration:
 	@mix ecto.migrate

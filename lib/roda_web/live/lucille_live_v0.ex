@@ -1,0 +1,456 @@
+defmodule RodaWeb.LucilleV0Live do
+  use RodaWeb, :live_view
+
+  alias Roda.{LLM, Debat}
+  alias Roda.Graph.MetadataEdges
+
+  @impl true
+  def mount(_, _session, socket) do
+    socket =
+      socket
+      |> assign(
+        is_streaming: false,
+        input_value: nil,
+        messages: [],
+        streaming_content: "",
+        step: nil,
+        step_data: %{}
+      )
+
+    {:ok, socket}
+  end
+
+  def embedding(), do: Debat.embedding()
+  def chat(), do: Debat.chat()
+
+  @impl true
+  def handle_event("send_message", %{"message" => message_text}, socket) do
+    if String.trim(message_text) == "" do
+      {:noreply, socket}
+    else
+      user_message = %{
+        role: "user",
+        content: message_text,
+        id: System.unique_integer([:positive])
+      }
+
+      socket =
+        socket
+        |> assign(:messages, socket.assigns.messages ++ [user_message])
+        |> assign(:is_streaming, true)
+        |> assign(:step, :analyzing)
+        |> assign(:input_value, nil)
+
+      pid = self()
+
+      Task.start(fn ->
+        run_pipeline(pid, message_text)
+      end)
+
+      {:noreply, socket}
+    end
+  end
+
+  defp run_pipeline(pid, message_text) do
+    # Step 1: Analyze question and extract themes
+    send(pid, {:step, :analyzing})
+
+    case search_themes(message_text) do
+      %{"themes" => themes, "answers" => answers, "questions" => questions_ai} ->
+        send(pid, {:step_data, :themes, themes})
+        send(pid, {:step_data, :questions, questions_ai})
+
+        # Step 2: Generate embeddings
+        send(pid, {:step, :embedding})
+
+        themes_ids = Roda.Graph.Themes.find_in(themes, "019a53b2-d658-7648-9a60-23968146ccd3")
+        project_id = "019a7d23-0786-7bc4-ba87-1383094bafe6"
+
+        qdrant_ids =
+          case LLM.embeddings(embedding(), answers) do
+            {:ok, embeddings_response} ->
+              Enum.flat_map(embeddings_response, fn item ->
+                case Qdrant.search_points(project_id, %{vector: item["embedding"], limit: 1000}) do
+                  {:ok, %{body: %{"result" => result}}} ->
+                    result
+                    |> Enum.filter(&(&1["score"] > 0.3))
+                    |> Enum.map(& &1["id"])
+
+                  _ ->
+                    []
+                end
+              end)
+
+            {:error, _reason} ->
+              []
+          end
+
+        # Step 3: Search testimonies
+        send(pid, {:step, :searching})
+
+        quotes = Roda.Graph.Themes.get_quote_by_ids(themes_ids ++ qdrant_ids)
+        send(pid, {:step_data, :quotes_count, length(quotes)})
+
+        # Step 4: Generate final response with streaming
+        send(pid, {:step, :generating})
+
+        prompt = final_prompt(message_text, questions_ai, quotes)
+        provider = chat()
+
+        case LLM.chat_completion_stream(provider, [%{role: "user", content: prompt}]) do
+          stream when is_function(stream) ->
+            stream
+            |> Enum.each(fn
+              {:chunk, text} -> send(pid, {:append_chunk, text})
+              {:done} -> send(pid, :stream_complete)
+              {:error, reason} -> send(pid, {:stream_error, reason})
+            end)
+
+          {:error, reason} ->
+            send(pid, {:stream_error, reason})
+        end
+
+      _ ->
+        send(pid, {:stream_error, :analysis_failed})
+    end
+  end
+
+  @impl true
+  def handle_info({:step, step}, socket) do
+    {:noreply, assign(socket, :step, step)}
+  end
+
+  @impl true
+  def handle_info({:step_data, key, value}, socket) do
+    step_data = Map.put(socket.assigns.step_data, key, value)
+    {:noreply, assign(socket, :step_data, step_data)}
+  end
+
+  @impl true
+  def handle_info({:append_chunk, text}, socket) do
+    updated_content = socket.assigns.streaming_content <> text
+    {:noreply, assign(socket, :streaming_content, updated_content)}
+  end
+
+  @impl true
+  def handle_info(:stream_complete, socket) do
+    content = socket.assigns.streaming_content
+
+    if content != "" do
+      assistant_message = %{
+        role: "assistant",
+        content: content,
+        id: System.unique_integer([:positive])
+      }
+
+      socket =
+        socket
+        |> assign(:messages, socket.assigns.messages ++ [assistant_message])
+        |> assign(:streaming_content, "")
+        |> assign(:is_streaming, false)
+        |> assign(:step, nil)
+        |> assign(:step_data, %{})
+
+      {:noreply, socket}
+    else
+      {:noreply, assign(socket, :is_streaming, false)}
+    end
+  end
+
+  @impl true
+  def handle_info({:stream_error, reason}, socket) do
+    error_message =
+      case reason do
+        :rate_limit_exceeded ->
+          gettext("Too many requests. Please wait a few seconds and try again.")
+
+        :bad_api_key ->
+          gettext(
+            "Authentication error with the AI provider. Please check your API configuration."
+          )
+
+        :server_error ->
+          gettext("The AI service is temporarily unavailable. Please try again later.")
+
+        :analysis_failed ->
+          gettext("Failed to analyze the question. Please try again.")
+
+        {:http_error, status} ->
+          gettext("HTTP error %{status}: Unable to connect to the AI service.", %{status: status})
+
+        _ ->
+          gettext("An error occurred: %{reason}", %{reason: inspect(reason)})
+      end
+
+    socket =
+      socket
+      |> assign(:is_streaming, false)
+      |> assign(:streaming_content, "")
+      |> assign(:step, nil)
+      |> put_flash(:error, error_message)
+
+    {:noreply, socket}
+  end
+
+  def final_prompt(main_question, questions_ai, quotes) do
+    formatted_quotes =
+      quotes
+      |> Enum.with_index(1)
+      |> Enum.map(fn {%{quote: quote}, idx} -> "#{idx}. \"#{quote}\"" end)
+      |> Enum.join("\n")
+
+    """
+    Tu es un analyste expert en consultations citoyennes. Tu dois produire un rapport structuré à partir de témoignages citoyens.
+
+    ## QUESTION PRINCIPALE
+    #{main_question}
+
+    ## PISTES DE RÉFLEXION (pour guider ton analyse, ne pas répondre directement)
+    #{Enum.map(questions_ai, fn q -> "- #{q}" end) |> Enum.join("\n")}
+
+    ## TÉMOIGNAGES CITOYENS
+    #{formatted_quotes}
+
+    ## INSTRUCTIONS
+    Produis un rapport structuré avec le format suivant :
+
+    ### 1. THÈMES PRINCIPAUX
+    Identifie les 3-5 thèmes majeurs qui émergent des témoignages en lien avec la question.
+    Pour chaque thème, donne un titre court et explicite.
+
+    ### 2. ANALYSE PAR THÈME
+    Pour chaque thème identifié :
+    - **[Nom du thème]**
+      - Synthèse des positions exprimées
+      - Points de convergence entre citoyens
+      - Points de divergence ou tensions
+      - Citations représentatives (cite les numéros des témoignages)
+
+    ### 3. CONCLUSION
+    - Réponse synthétique à la question principale
+    - Tendances dominantes
+    - Points d'attention ou recommandations
+
+    ## RÈGLES
+    - Base-toi UNIQUEMENT sur les témoignages fournis
+    - Cite les témoignages par leur numéro entre parenthèses (ex: témoignage #3)
+    - Reste factuel et neutre dans l'analyse
+    - Si les témoignages sont insuffisants pour un aspect, indique-le
+    """
+  end
+
+  # Fonction qui fait le call LLM pour obtenir la liste des mots-clés
+  defp search_themes(user_question) do
+    prompt = """
+    Tu es un expert en analyse de consultations citoyennes (type Grand Débat National).
+
+    QUESTION UTILISATEUR : "#{user_question}"
+
+    TÂCHE :
+    1. **themes** : Identifie 3-10 thèmes pertinents UNIQUEMENT parmi ceux listés ci-dessous.
+    2. **questions** : 
+    - Génère 3-5 reformulations de la question qui capturent différents angles :
+      - Une version plus détaillée et explicite
+      - Une version avec synonymes et termes connexes
+      - Une version qui explicite le contexte implicite
+    3. **answers** :
+    - Génère 3-5 contributions citoyennes PROBABLES qu'on pourrait trouver dans un rapport de débat public
+    - Écris comme un citoyen lambda qui s'exprime en réunion publique
+    - Phrases courtes, opinions directes, ton oral
+    - Pas d'analyse, pas de langage académique
+    - Exemples de style : "Il faudrait que...", "Moi je pense que...", "Le problème c'est que...", "On devrait pouvoir..."
+
+
+    THÈMES DISPONIBLES :
+    #{fetch_top_concepts_and_themes()}
+    """
+
+    provider = chat()
+
+    schema = %{
+      type: "object",
+      properties: %{
+        themes: %{
+          type: "array",
+          items: %{type: "string"},
+          minItems: 3,
+          maxItems: 10
+        },
+        questions: %{
+          type: "array",
+          items: %{type: "string"},
+          minItems: 1,
+          maxItems: 3
+        },
+        answers: %{
+          type: "array",
+          items: %{type: "string"},
+          minItems: 1,
+          maxItems: 3
+        }
+      },
+      required: ["themes", "questions", "answers"],
+      additionalProperties: false
+    }
+
+    ss =
+      ReqLLM.generate_object(
+        "#{provider.provider_type}:#{provider.model}",
+        prompt,
+        schema,
+        api_key: provider.api_key,
+        temperature: 0.2
+      )
+      |> IO.inspect(label: " ")
+
+    case ss do
+      {:ok, %ReqLLM.Response{object: object}} -> object
+      {:error, _reason} -> [user_question]
+    end
+  end
+
+  # Fonction qui merge les résultats en string
+  defp merge_memgraph_results([]), do: "Aucun résultat trouvé dans Memgraph"
+
+  defp merge_memgraph_results(results) do
+    results
+    |> Enum.with_index(1)
+    |> Enum.map(fn {result, idx} ->
+      """
+      #{idx}. [#{result["type"]}] #{result["lieu"]} - #{result["date"]}
+         Thème: #{result["theme"]} > #{result["sous_theme"]}
+         Concepts matchés: #{Enum.join(result["matched_concepts"], ", ")}
+
+         "#{result["texte"]}"
+
+         ---
+      """
+    end)
+    |> Enum.join("\n")
+  end
+
+  defp build_prompt(question_prompt) do
+    """
+    <question>
+    #{question_prompt}
+    </question>
+
+    <content>
+    cc
+    </content>
+    """
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <RodaWeb.Layouts.page
+      flash={@flash}
+      current="orgas"
+      scope={@current_scope}
+    >
+      <RodaWeb.Layouts.page_content>
+        <!-- Step indicator -->
+        <div :if={@step} class="mb-4">
+          <div class="flex items-center gap-2 text-sm text-base-content/70">
+            <span class="loading loading-spinner loading-sm"></span>
+            <span>{step_label(@step)}</span>
+            <span :if={@step_data[:themes]} class="badge badge-ghost badge-sm">
+              {length(@step_data[:themes])} {gettext("themes")}
+            </span>
+            <span :if={@step_data[:quotes_count]} class="badge badge-ghost badge-sm">
+              {@step_data[:quotes_count]} {gettext("testimonies")}
+            </span>
+          </div>
+        </div>
+        
+    <!-- Messages area -->
+        <div class="overflow-y-auto space-y-4 mb-4" id="messages-container">
+          <%= for message <- @messages do %>
+            <div class={[
+              "chat",
+              if(message.role == "user", do: "chat-end", else: "chat-start")
+            ]}>
+              <div
+                id={"message-#{message.id}"}
+                class="chat-bubble prose prose-sm max-w-none"
+                phx-hook="MarkdownCitations"
+                data-content={message.content}
+                data-citation-map="{}"
+                data-modals-html=""
+              >
+              </div>
+            </div>
+          <% end %>
+          
+    <!-- Streaming Message -->
+          <%= if @is_streaming && @streaming_content != "" do %>
+            <div class="chat chat-start">
+              <div
+                id="ia-streaming-content"
+                class="chat-bubble prose prose-sm max-w-none"
+                phx-hook="MarkdownCitations"
+                data-content={@streaming_content}
+                data-citation-map="{}"
+                data-modals-html=""
+                phx-update="ignore"
+              >
+                <span class="loading loading-dots loading-xs"></span>
+              </div>
+            </div>
+          <% end %>
+        </div>
+        
+    <!-- Input form -->
+        <form phx-submit="send_message" class="flex space-x-2 items-center mt-4 mb-4">
+          <div class="flex gap-2 flex-1">
+            <.input
+              type="textarea"
+              name="message"
+              value={@input_value}
+              placeholder={gettext("Type your message...")}
+              disabled={@is_streaming}
+              class="bg-base-200 w-full textarea rounded-xl"
+              cols="10"
+            />
+          </div>
+          <.button
+            class="btn btn-primary"
+            disabled={@is_streaming}
+          >
+            <%= if @is_streaming do %>
+              <span class="loading loading-spinner"></span>
+            <% else %>
+              {gettext("Send")}
+            <% end %>
+          </.button>
+        </form>
+      </RodaWeb.Layouts.page_content>
+    </RodaWeb.Layouts.page>
+    """
+  end
+
+  defp step_label(:analyzing), do: gettext("Analyzing question...")
+  defp step_label(:embedding), do: gettext("Semantic search...")
+  defp step_label(:searching), do: gettext("Retrieving testimonies...")
+  defp step_label(:generating), do: gettext("Generating response...")
+  defp step_label(_), do: ""
+
+  def fetch_top_concepts_and_themes() do
+    themes =
+      Roda.Graph.Sources.top_values(
+        MetadataEdges.IsMainThemeOf,
+        "theme",
+        "019a53b2-d658-7648-9a60-23968146ccd3",
+        limit: 0
+      )
+
+    themes <>
+      Roda.Graph.Sources.top_values(
+        MetadataEdges.IsSubthemeOf,
+        "theme",
+        "019a53b2-d658-7648-9a60-23968146ccd3",
+        limit: 0
+      )
+  end
+end

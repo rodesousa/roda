@@ -28,13 +28,17 @@ import { Recorder } from "./hooks/recorder"
 import { Markdown } from "./hooks/markdown"
 import { Flatpickr } from "./hooks/flatpickr"
 import { MarkdownCitations } from "./hooks/markdown_citations"
+import AgGridHook from "./hooks/aggrid"
+import FranceMap from "./hooks/france_map"
+import { Autocomplete } from "./hooks/autocomplete"
+import { Histogram } from "./hooks/histogram"
 import topbar from "../vendor/topbar"
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: { _csrf_token: csrfToken },
-  hooks: { ...colocatedHooks, Recorder, Markdown, MarkdownCitations, ResetForm, Flatpickr },
+  hooks: { ...colocatedHooks, Recorder, Markdown, MarkdownCitations, ResetForm, Flatpickr, AgGridHook, FranceMap, Autocomplete, Histogram, ExportHandler },
 })
 
 // Show progress bar on live navigation and form submits
@@ -104,3 +108,24 @@ window.addEventListener("phx:clipcopy", (event) => {
     alert("Sorry, your browser does not support clipboard copy.");
   }
 });
+
+window.addEventListener("phx:open-drawer", (event) => {
+  const checkbox = document.getElementById(event.detail.id);
+  if (checkbox && !checkbox.checked) {
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+});
+
+// Export handler hook for CSV/PDF downloads
+const ExportHandler = {
+  mounted() {
+    this.handleEvent("js-exec", ({ js }) => {
+      try {
+        eval(js);
+      } catch (e) {
+        console.error("js-exec error:", e);
+      }
+    });
+  }
+};

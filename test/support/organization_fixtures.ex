@@ -34,7 +34,10 @@ defmodule Roda.OrganizationFixtures do
       |> Repo.insert()
 
     scope = Scope.for_user_in_organization(user, orga, membership)
-    {:ok, project} = Organizations.add_project(scope, %{"name" => "coucou"})
+
+    {:ok, project} =
+      Organizations.add_project(scope, %{"name" => "coucou", "type" => "evolutive"})
+
     scope = Scope.for_user_in_project(user, orga, membership, project)
 
     Roda.Accounts.PlatformAdmin.add_super_admin(scope.user.id)

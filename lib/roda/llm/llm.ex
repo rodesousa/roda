@@ -7,6 +7,7 @@ defmodule Roda.LLM do
   """
 
   # @behaviour Roda.Llm.LlmBehaviour
+  alias ElixirLS.LanguageServer.MCP.RequestHandler
   alias Roda.LLM.Provider
   require Logger
 
@@ -110,6 +111,25 @@ defmodule Roda.LLM do
       error ->
         {:error, error}
     end
+  end
+
+  def generate_object(%Provider{} = provider, prompt, schema) do
+    ReqLLM.generate_object(
+      "#{provider.provider_type}:#{provider.model}",
+      prompt,
+      schema,
+      api_key: provider.api_key,
+      temperature: 0.1,
+      receive_timeout: 180_000
+    )
+  end
+
+  def chat(%Provider{} = provider, message, opts \\ []) do
+    ReqLLM.generate_text!(
+      "#{provider.provider_type}:#{provider.model}",
+      message,
+      Keyword.merge([api_key: provider.api_key], opts)
+    )
   end
 
   @doc """
@@ -222,6 +242,15 @@ defmodule Roda.LLM do
     end
   end
 
+  def chat_stream(provider, prompt) do
+    {:ok, response} =
+      ReqLLM.Generation.stream_text("#{provider.provider_type}:#{provider.model}", prompt,
+        api_key: provider.api_key
+      )
+
+    ReqLLM.StreamResponse.tokens(response) |> Enum.each(&IO.write/1)
+  end
+
   @doc """
   Streams chat completion responses.
 
@@ -275,6 +304,7 @@ defmodule Roda.LLM do
                     {:cont, acc}
                 end
               )
+              |> IO.inspect(label: " RR")
 
             case result do
               {:ok, %{status: 200}} ->

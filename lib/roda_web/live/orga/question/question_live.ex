@@ -462,7 +462,7 @@ defmodule RodaWeb.Orga.QuestionLive do
 
   defp assign_question_response(socket) do
     %{current_scope: scope, question: question} = socket.assigns
-    last_weeks = Roda.Date.last_complete_weeks(3)
+    last_weeks = Roda.Date.last_complete_weeks(30)
 
     jobs =
       Jobs.list_question_jobs(question.id)

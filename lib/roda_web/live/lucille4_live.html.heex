@@ -1,0 +1,467 @@
+<!-- Modals -->
+<.modal id="theme-modal">
+  <div class="space-y-4">
+    <h2 class="text-xl font-bold">{gettext("Filtrer par un thème")}</h2>
+
+    <.form
+      :let={f}
+      id="group-form"
+      for={to_form(%{"prompt" => ""})}
+      phx-submit="theme:add"
+      class="space-y-4"
+    >
+      <div id="theme-autocomplete" phx-hook="Autocomplete" class="relative">
+        <label class="label">
+          <span class="label-text">{gettext("Thème")}</span>
+        </label>
+        <input
+          type="text"
+          name={f[:prompt].name}
+          placeholder={gettext("Ex: fiscalité, environnement...")}
+          required
+          autocomplete="off"
+          data-autocomplete-input
+          class="input input-bordered w-full"
+        />
+        <ul
+          data-autocomplete-dropdown
+          class="menu bg-base-200 rounded-box absolute z-50 w-full mt-1 shadow-lg max-h-60 overflow-y-auto hidden"
+        >
+        </ul>
+      </div>
+
+      <.button class="btn btn-primary w-full">
+        {gettext("Ajouter le filtre")}
+      </.button>
+    </.form>
+  </div>
+</.modal>
+
+<.modal id="templates-modal">
+  <div class="space-y-4">
+    <.module_modal
+      module={@selected_module}
+      templates={RodaWeb.Lucille.Module.template_prompt(@selected_module)}
+    />
+  </div>
+</.modal>
+
+<.modal id="customize-modal" size="max-w-6xl">
+  <div class="space-y-4">
+    <div class="flex items-center gap-2">
+      <button phx-click="back_to_templates" class="btn btn-ghost btn-sm btn-circle">
+        <.icon name="hero-arrow-left" class="w-4 h-4" />
+      </button>
+      <h2 class="text-xl font-bold">{gettext("Personnaliser l'analyse")}</h2>
+    </div>
+
+    <.form :let={f} id="prompt" for={@prompt_form} phx-submit="generate_analysis">
+      <.input
+        field={f["prompt_title"]}
+        label={gettext("Titre")}
+        placeholder={gettext("Titre de l'analyse")}
+      />
+      <.input
+        type="textarea"
+        field={f["prompt"]}
+        label={gettext("Instructions")}
+        placeholder={gettext("Décrivez ce que vous souhaitez analyser...")}
+        rows={20}
+        class="textarea textarea-bordered w-full min-h-[500px]"
+      />
+
+      <div class="flex justify-end mt-4">
+        <.button class="btn btn-primary">
+          <.icon name="hero-sparkles" class="w-4 h-4" />
+          {gettext("Générer l'analyse")}
+        </.button>
+      </div>
+    </.form>
+  </div>
+</.modal>
+
+<!-- Main Layout: 2 columns + Drawer -->
+<div class="drawer drawer-end h-screen">
+  <input
+    id="analyses-drawer"
+    type="checkbox"
+    class="drawer-toggle"
+    checked={@drawer_open}
+    phx-click="toggle_drawer"
+  />
+
+  <div class="drawer-content flex h-screen bg-base-100">
+    <!-- Left Panel: Studio -->
+    <div class="w-72 border-r border-base-300 flex flex-col bg-base-100">
+      <!-- Header -->
+      <div class="p-4 border-b border-base-300">
+        <h2 class="font-bold text-lg">{gettext("Studio")}</h2>
+      </div>
+      
+<!-- Studio Actions -->
+      <div class="p-4 border-b border-base-300">
+        <!-- Thèmes - Full width with more spacing -->
+        <button
+          phx-click={show_modal("theme-modal")}
+          class="btn btn-primary btn-outline gap-2 w-full rounded-lg mb-4"
+        >
+          <.icon name="hero-tag" class="w-5 h-5" />
+          {gettext("Thèmes")}
+        </button>
+        
+<!-- Grid 2x2 -->
+        <div class="grid grid-cols-2 gap-3">
+          <button
+            phx-click="open_module"
+            phx-value-module="polarite"
+            class="btn btn-primary btn-outline gap-2 rounded-lg"
+          >
+            <.icon name="hero-scale" class="w-5 h-5" />
+            {gettext("Polarité")}
+          </button>
+          <button
+            phx-click="open_module"
+            phx-value-module="main_idea"
+            class="btn btn-primary btn-outline gap-2 rounded-lg"
+          >
+            <.icon name="hero-light-bulb" class="w-5 h-5" />
+            {gettext("Idée")}
+          </button>
+          <button
+            phx-click="open_module"
+            phx-value-module="discussion"
+            class="btn btn-primary btn-outline gap-2 rounded-lg"
+          >
+            <.icon name="hero-chat-bubble-left-right" class="w-5 h-5" />
+            {gettext("Discussion")}
+          </button>
+          <button
+            phx-click="open_module"
+            phx-value-module="stats"
+            class="btn btn-primary btn-outline gap-2 rounded-lg"
+          >
+            <.icon name="hero-chart-bar" class="w-5 h-5" />
+            {gettext("Stats")}
+          </button>
+        </div>
+      </div>
+      
+<!-- Precision Slider -->
+      <div class="p-4 border-b border-base-300">
+        <label class="text-sm font-medium mb-2 block">
+          {gettext("Précision de la recherche")}
+        </label>
+        <div class="flex items-center gap-2">
+          <span class="text-xs opacity-60">{gettext("Large")}</span>
+          <input
+            type="range"
+            min="0"
+            max="3"
+            value="1"
+            class="range range-primary range-xs flex-1"
+            step="1"
+          />
+          <span class="text-xs opacity-60">{gettext("Strict")}</span>
+        </div>
+        <div class="flex justify-between text-xs opacity-40 mt-1 px-1">
+          <span>0.4</span>
+          <span>0.5</span>
+          <span>0.6</span>
+          <span>0.7</span>
+        </div>
+      </div>
+      
+<!-- Active Filters -->
+      <div class="flex-1 p-4 overflow-y-auto">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="font-semibold text-sm">{gettext("Filtres actifs")}</h3>
+        </div>
+
+        <div class="space-y-2">
+          <!-- Theme filters -->
+          <div
+            :for={theme <- @themes}
+            class="flex items-center justify-between p-2 bg-primary/10 rounded-lg"
+          >
+            <div class="flex items-center gap-2 min-w-0">
+              <.icon name="hero-tag" class="w-4 h-4 text-primary flex-shrink-0" />
+              <span class="text-sm truncate">{theme.metadata["theme"]}</span>
+            </div>
+            <button
+              type="button"
+              phx-click="theme:remove"
+              phx-value-id={theme.id}
+              class="btn btn-ghost btn-xs btn-circle"
+            >
+              <.icon name="hero-x-mark" class="w-3 h-3" />
+            </button>
+          </div>
+          
+<!-- Geo filter (region/department) -->
+          <div
+            :if={@geo_filter}
+            class="flex items-center justify-between p-2 bg-secondary/10 rounded-lg"
+          >
+            <div class="flex items-center gap-2 min-w-0">
+              <.icon name="hero-map-pin" class="w-4 h-4 text-secondary flex-shrink-0" />
+              <div class="min-w-0">
+                <span class="text-sm truncate block">{@geo_filter.name}</span>
+                <span class="text-xs opacity-60">
+                  {if @geo_filter.type == "region",
+                    do: gettext("Région"),
+                    else: gettext("Département")}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              phx-click="geo_filter:remove"
+              class="btn btn-ghost btn-xs btn-circle"
+            >
+              <.icon name="hero-x-mark" class="w-3 h-3" />
+            </button>
+          </div>
+
+          <div
+            :if={@themes == [] and @geo_filter != nil}
+            class="text-sm opacity-50 italic text-center py-4"
+          >
+            {gettext("Aucun filtre actif")}
+          </div>
+        </div>
+      </div>
+      
+<!-- Stats Footer -->
+      <div class="p-4 border-t border-base-300 bg-base-200">
+        <div class="text-sm">
+          <span class="font-bold text-primary">{@filtered_count}</span>
+          <span class="opacity-70"> /             {@total} {gettext("témoignages")}</span>
+        </div>
+      </div>
+    </div>
+    
+<!-- Center Panel: Content -->
+    <div class="flex-1 flex flex-col overflow-hidden">
+      <!-- Header with Tabs and Analyses button -->
+      <div class="border-b border-base-300 p-4 flex items-center justify-between">
+        <!-- View Tabs -->
+        <div class="tabs tabs-boxed">
+          <button
+            phx-click="change_view_mode"
+            phx-value-mode="data"
+            class={"tab #{if @view_mode == :data, do: "tab-active", else: ""}"}
+          >
+            <.icon name="hero-table-cells" class="w-4 h-4 mr-1" />
+            {gettext("Données")}
+          </button>
+          <button
+            phx-click="change_view_mode"
+            phx-value-mode="data_map"
+            class={"tab #{if @view_mode == :data_map, do: "tab-active", else: ""}"}
+          >
+            <.icon name="hero-squares-plus" class="w-4 h-4 mr-1" />
+            {gettext("Données + Carte")}
+          </button>
+        </div>
+        
+<!-- Analyses Button -->
+        <label for="analyses-drawer" class="btn btn-primary">
+          <.icon name="hero-sparkles" class="w-4 h-4 mr-2" />
+          {gettext("Analyses")}
+          <span :if={@analysis != []} class="badge badge-sm ml-2">{length(@analysis)}</span>
+        </label>
+      </div>
+      
+<!-- Content Area -->
+      <div class="flex-1 overflow-hidden min-h-0">
+        <%= case @view_mode do %>
+          <% :data -> %>
+            <!-- Data Only -->
+            <div class="h-full p-4">
+              <div
+                id="aggrid-main"
+                phx-hook="AgGridHook"
+                phx-update="ignore"
+                class="ag-theme-alpine h-full w-full"
+                data-column-defs={Jason.encode!(@cols)}
+                data-rows={Jason.encode!(@rows)}
+              >
+              </div>
+            </div>
+          <% :data_map -> %>
+            <!-- Data + Map (50/50) -->
+            <div class="h-full flex min-h-0">
+              <!-- Grid -->
+              <div class="w-1/2 p-4 border-r border-base-300 overflow-hidden min-h-0">
+                <div
+                  id="aggrid-main"
+                  phx-hook="AgGridHook"
+                  phx-update="ignore"
+                  class="ag-theme-alpine h-full w-full"
+                  data-column-defs={Jason.encode!(@cols)}
+                  data-rows={Jason.encode!(@rows)}
+                >
+                </div>
+              </div>
+              <!-- Map -->
+              <div class="w-1/2 p-4 flex flex-col min-h-0">
+                <div class="flex items-center gap-2 mb-4 flex-shrink-0">
+                  <div class="join">
+                    <button
+                      phx-click="toggle_map_view"
+                      phx-value-view="department"
+                      class={"join-item btn btn-sm #{if @map_view == "department", do: "btn-active", else: ""}"}
+                    >
+                      {gettext("Départements")}
+                    </button>
+                    <button
+                      phx-click="toggle_map_view"
+                      phx-value-view="region"
+                      class={"join-item btn btn-sm #{if @map_view == "region", do: "btn-active", else: ""}"}
+                    >
+                      {gettext("Régions")}
+                    </button>
+                  </div>
+                </div>
+                <div
+                  id="france-map-main"
+                  phx-hook="FranceMap"
+                  phx-update="ignore"
+                  data-entries={Jason.encode!(@rows)}
+                  data-view={@map_view}
+                  class="relative flex-1 w-full min-h-0"
+                >
+                </div>
+              </div>
+            </div>
+          <% :analysis -> %>
+            <!-- Analysis View -->
+            <div class="h-full p-6 overflow-y-auto">
+              <div class="max-w-4xl mx-auto">
+                <!-- Header with back button -->
+                <div class="flex items-center gap-4 mb-6">
+                  <button phx-click="back_to_data" class="btn btn-ghost btn-sm btn-circle">
+                    <.icon name="hero-arrow-left" class="w-5 h-5" />
+                  </button>
+                  <h2 class="text-xl font-bold">
+                    {if @pending_analysis, do: @pending_analysis.title, else: gettext("Analyse")}
+                  </h2>
+                </div>
+                
+<!-- Step indicator -->
+                <div :if={@step && @step != :done} class="mb-6 p-4 bg-base-200 rounded-lg">
+                  <div class="flex items-center gap-3">
+                    <span class="loading loading-spinner loading-md text-primary"></span>
+                    <span class="text-lg">{step_label(@step)}</span>
+                  </div>
+                </div>
+                
+<!-- Streaming / Final content -->
+                <div class="prose prose-lg max-w-none">
+                  <%= if @is_streaming and @streaming_content != "" do %>
+                    <div
+                      id="analysis-streaming"
+                      phx-hook="MarkdownCitations"
+                      data-content={@streaming_content}
+                      data-citation-map="{}"
+                      data-modals-html=""
+                    >
+                    </div>
+                  <% end %>
+
+                  <%= if @is_streaming and @streaming_content == "" do %>
+                    <div class="flex items-center gap-3 text-base-content/60">
+                      <span class="loading loading-dots loading-lg"></span>
+                      <span>{gettext("Génération en cours...")}</span>
+                    </div>
+                  <% end %>
+
+                  <%= if not @is_streaming do %>
+                    <%= for message <- @messages do %>
+                      <%= if message.role == "assistant" do %>
+                        <div
+                          id={"analysis-message-#{message.id}"}
+                          phx-hook="MarkdownCitations"
+                          data-content={message.content}
+                          data-citation-map="{}"
+                          data-modals-html=""
+                        >
+                        </div>
+                      <% end %>
+                    <% end %>
+
+                    <%= if @selected_analysis do %>
+                      <div
+                        id={"selected-analysis-#{@selected_analysis.id}"}
+                        phx-hook="MarkdownCitations"
+                        data-content={@selected_analysis.metadata["content"]}
+                        data-citation-map="{}"
+                        data-modals-html=""
+                      >
+                      </div>
+                    <% end %>
+                  <% end %>
+                </div>
+              </div>
+            </div>
+        <% end %>
+      </div>
+    </div>
+  </div>
+  
+<!-- Drawer Sidebar (right side) -->
+  <div class="drawer-side z-[1000]">
+    <label for="analyses-drawer" aria-label="close sidebar" class="drawer-overlay"></label>
+    <div class="w-96 min-h-full bg-base-100 border-l border-base-300 flex flex-col shadow-xl">
+      <!-- Drawer Header -->
+      <div class="p-4 border-b border-base-300 flex items-center justify-between">
+        <h2 class="font-bold text-lg flex items-center gap-2">
+          <.icon name="hero-sparkles" class="w-5 h-5 text-primary" />
+          {gettext("Analyses")}
+        </h2>
+        <label for="analyses-drawer" class="btn btn-ghost btn-sm btn-circle">
+          <.icon name="hero-x-mark" class="w-5 h-5" />
+        </label>
+      </div>
+      
+<!-- Drawer Content -->
+      <div class="flex-1 overflow-y-auto p-4">
+        <!-- Saved Analyses from DB -->
+        <%= if @analysis != [] do %>
+          <div class="mb-6">
+            <h3 class="text-sm font-semibold mb-3 opacity-70">
+              {gettext("Analyses sauvegardées")}
+            </h3>
+            <div class="space-y-2">
+              <%= for analysis <- @analysis do %>
+                <button
+                  phx-click="select_analysis"
+                  phx-value-id={analysis.id}
+                  class="w-full text-left p-3 rounded-lg bg-base-200 hover:bg-base-300 transition-colors"
+                >
+                  <div class="font-medium text-sm truncate">
+                    {analysis.metadata["title"] || gettext("Analyse sans titre")}
+                  </div>
+                  <div class="text-xs opacity-50 mt-1">
+                    {Calendar.strftime(analysis.inserted_at, "%d/%m/%Y %H:%M")}
+                  </div>
+                </button>
+              <% end %>
+            </div>
+          </div>
+        <% end %>
+
+        <%= if @analysis == [] and @messages == [] and not @is_streaming do %>
+          <div class="text-center py-8">
+            <.icon name="hero-sparkles" class="w-12 h-12 mx-auto mb-4 opacity-20" />
+            <p class="text-sm opacity-60">{gettext("Aucune analyse")}</p>
+            <p class="text-xs opacity-40 mt-2">
+              {gettext("Utilisez les boutons du Studio pour générer des analyses")}
+            </p>
+          </div>
+        <% end %>
+
+      </div>
+    </div>
+  </div>
+</div>

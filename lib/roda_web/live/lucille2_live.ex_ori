@@ -1,0 +1,872 @@
+defmodule RodaWeb.Lucille2Live do
+  @moduledoc """
+  NotebookLM-like interface for civic tech analysis.
+  3-column layout: Sources / Discussion / Studio
+  """
+  use RodaWeb, :live_view
+
+  alias Roda.{LLM, Debat, Repo}
+  alias Roda.Graph.{Node, MetadataNodes, MetadataEdges, Sources}
+
+  require Logger
+
+  @templates %{
+    executive_summary: %{
+      title: "Synthèse exécutive",
+      description: "Pour décideurs : les points clés en 1 page",
+      default_prompt: """
+      Create a comprehensive briefing document that synthesizes the main themes and ideas from the sources.
+      Start with a concise Executive Summary that presents the most critical takeaways upfront.
+      The body of the document must provide a detailed and thorough examination of the main themes, evidence, and conclusions found in the sources.
+      This analysis should be structured logically with headings and bullet points to ensure clarity.
+      The tone must be objective and incisive.
+      """
+    },
+    thematic_analysis: %{
+      title: "Analyse thématique",
+      description: "Deep dive sur un thème avec arguments et citations",
+      default_prompt: """
+      Réalise une analyse thématique approfondie des témoignages citoyens.
+      Pour chaque thème identifié :
+      - Synthèse des positions exprimées
+      - Arguments principaux avancés par les citoyens
+      - Citations représentatives (avec numéro de témoignage)
+      - Points de convergence et de divergence
+      Structure le rapport avec des titres clairs et une hiérarchie logique.
+      """
+    }
+  }
+
+  def chat(), do: Debat.chat()
+  def embedding(), do: Debat.embedding()
+
+  @impl true
+  def mount(%{"rapport_id" => rapport_id}, _session, socket) do
+    %{current_scope: scope} = socket.assigns
+    done_sources = Sources.list_done_sources(scope)
+
+    case load_rapport(rapport_id) do
+      {:ok, rapport} ->
+        question = rapport.metadata["question"]
+        content = rapport.metadata["raw"] || rapport.metadata["payload"]["content"]
+
+        user_message = %{
+          role: "user",
+          content: question,
+          id: System.unique_integer([:positive])
+        }
+
+        assistant_message = %{
+          role: "assistant",
+          content: content,
+          id: System.unique_integer([:positive])
+        }
+
+        socket =
+          socket
+          |> assign(
+            # Chat state
+            messages: [user_message, assistant_message],
+            streaming_content: "",
+            is_streaming: false,
+            input_value: nil,
+            # Pipeline state
+            step: nil,
+            step_data: %{},
+            question: nil,
+            rapport_id: rapport_id,
+            # Modal state
+            selected_module: nil,
+            selected_template: nil,
+            template_prompt: "",
+            templates: @templates,
+            # Sources
+            done_sources: done_sources
+          )
+
+        {:ok, socket}
+
+      {:error, :not_found} ->
+        socket =
+          socket
+          |> put_flash(:error, gettext("Rapport not found"))
+          |> assign(
+            # Chat state
+            messages: [],
+            streaming_content: "",
+            is_streaming: false,
+            input_value: nil,
+            # Pipeline state
+            step: nil,
+            step_data: %{},
+            question: nil,
+            rapport_id: nil,
+            # Modal state
+            selected_module: nil,
+            selected_template: nil,
+            template_prompt: "",
+            templates: @templates,
+            # Sources
+            done_sources: done_sources
+          )
+
+        {:ok, socket}
+    end
+  end
+
+  @impl true
+  def mount(_params, _session, socket) do
+    %{current_scope: scope} = socket.assigns
+
+    done_sources = Sources.list_done_sources(scope)
+
+    socket =
+      socket
+      |> assign(
+        # Chat state
+        messages: [],
+        streaming_content: "",
+        is_streaming: false,
+        input_value: nil,
+        # Pipeline state
+        step: nil,
+        step_data: %{},
+        question: nil,
+        rapport_id: nil,
+        # Modal state
+        selected_module: nil,
+        selected_template: nil,
+        template_prompt: "",
+        templates: @templates,
+        # Sources
+        done_sources: done_sources
+      )
+
+    {:ok, socket}
+  end
+
+  # ============================================
+  # Events: Module & Template selection
+  # ============================================
+
+  @impl true
+  def handle_event("open_module", %{"module" => "reports"}, socket) do
+    socket =
+      socket
+      |> assign(:selected_module, :reports)
+      |> push_event("open:modal", %{id: "templates-modal"})
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("select_template", %{"template" => template}, socket) do
+    template_key = String.to_existing_atom(template)
+    template_config = @templates[template_key]
+
+    socket =
+      socket
+      |> assign(:selected_template, template_key)
+      |> assign(:template_prompt, String.trim(template_config.default_prompt))
+      |> push_event("close:modal", %{id: "templates-modal"})
+      |> push_event("open:modal", %{id: "customize-modal"})
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("update_prompt", %{"prompt" => prompt}, socket) do
+    {:noreply, assign(socket, :template_prompt, prompt)}
+  end
+
+  @impl true
+  def handle_event("back_to_templates", _params, socket) do
+    socket =
+      socket
+      |> assign(:selected_template, nil)
+      |> assign(:template_prompt, "")
+      |> push_event("close:modal", %{id: "customize-modal"})
+      |> push_event("open:modal", %{id: "templates-modal"})
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("close_modal", _params, socket) do
+    socket =
+      socket
+      |> assign(:selected_module, nil)
+      |> assign(:selected_template, nil)
+      |> assign(:template_prompt, "")
+
+    {:noreply, socket}
+  end
+
+  # ============================================
+  # Events: Report generation
+  # ============================================
+
+  @impl true
+  def handle_event("generate_report", _params, socket) do
+    prompt = socket.assigns.template_prompt
+
+    if String.trim(prompt) == "" do
+      {:noreply, put_flash(socket, :error, gettext("Please enter a prompt"))}
+    else
+      user_message = %{
+        role: "user",
+        content: prompt,
+        id: System.unique_integer([:positive])
+      }
+
+      scope = socket.assigns.current_scope
+
+      socket =
+        socket
+        |> assign(:messages, socket.assigns.messages ++ [user_message])
+        |> assign(:question, prompt)
+        |> assign(:is_streaming, true)
+        |> assign(:step, :analyzing)
+        |> assign(:selected_template, nil)
+        |> assign(:template_prompt, "")
+        |> push_event("close:modal", %{id: "customize-modal"})
+
+      pid = self()
+
+      Task.start(fn ->
+        run_pipeline(pid, prompt, scope)
+      end)
+
+      {:noreply, socket}
+    end
+  end
+
+  @impl true
+  def handle_event("send_message", %{"message" => message}, socket) do
+    if String.trim(message) == "" do
+      {:noreply, socket}
+    else
+      user_message = %{
+        role: "user",
+        content: message,
+        id: System.unique_integer([:positive])
+      }
+
+      scope = socket.assigns.current_scope
+
+      socket =
+        socket
+        |> assign(:messages, socket.assigns.messages ++ [user_message])
+        |> assign(:question, message)
+        |> assign(:is_streaming, true)
+        |> assign(:step, :analyzing)
+        |> assign(:input_value, nil)
+
+      pid = self()
+
+      Task.start(fn ->
+        run_pipeline(pid, message, scope)
+      end)
+
+      {:noreply, socket}
+    end
+  end
+
+  defp run_pipeline(pid, message_text, scope) do
+    # Step 1: Analyze question and extract themes
+    send(pid, {:step, :analyzing})
+
+    case search_themes(message_text, scope.organization.id) do
+      %{"themes" => themes, "answers" => answers, "questions" => questions_ai} ->
+        send(pid, {:step_data, :themes, themes})
+        send(pid, {:step_data, :questions, questions_ai})
+
+        # Step 2: Generate embeddings
+        send(pid, {:step, :embedding})
+
+        themes_ids = Roda.Graph.Themes.find_in(themes, scope.organization.id)
+        project_id = scope.project.id
+
+        qdrant_ids =
+          case LLM.embeddings(embedding(), answers) do
+            {:ok, embeddings_response} ->
+              Enum.flat_map(embeddings_response, fn item ->
+                case Qdrant.search_points(project_id, %{vector: item["embedding"], limit: 1000}) do
+                  {:ok, %{body: %{"result" => result}}} ->
+                    result
+                    |> Enum.filter(&(&1["score"] > 0.3))
+                    |> Enum.map(& &1["id"])
+
+                  _ ->
+                    []
+                end
+              end)
+
+            {:error, _reason} ->
+              []
+          end
+
+        # Step 3: Search testimonies
+        send(pid, {:step, :searching})
+
+        ids =
+          Enum.uniq(themes_ids ++ qdrant_ids)
+          |> Enum.take(3500)
+
+        quotes = Roda.Graph.Themes.get_quote_by_ids(ids)
+        send(pid, {:step_data, :quotes_count, length(quotes)})
+
+        # Step 4: Generate response with streaming
+        send(pid, {:step, :generating})
+
+        prompt = Roda.Prompt.final_prompt_structured(message_text, questions_ai, quotes)
+        provider = chat()
+
+        case LLM.chat_completion_stream(provider, [%{role: "user", content: prompt}]) do
+          stream when is_function(stream) ->
+            stream
+            |> Enum.each(fn
+              {:chunk, text} -> send(pid, {:append_chunk, text})
+              {:done} -> send(pid, {:stream_complete, ids, scope})
+              {:error, reason} -> send(pid, {:stream_error, reason})
+            end)
+
+          {:error, reason} ->
+            Logger.error("#{inspect(reason)}")
+            send(pid, {:stream_error, reason})
+        end
+
+      _ ->
+        send(pid, {:stream_error, :analysis_failed})
+    end
+  end
+
+  # ============================================
+  # Handle info: Streaming & Pipeline steps
+  # ============================================
+
+  @impl true
+  def handle_info({:step, step}, socket) do
+    {:noreply, assign(socket, :step, step)}
+  end
+
+  @impl true
+  def handle_info({:step_data, key, value}, socket) do
+    step_data = Map.put(socket.assigns.step_data, key, value)
+    {:noreply, assign(socket, :step_data, step_data)}
+  end
+
+  @impl true
+  def handle_info({:append_chunk, text}, socket) do
+    updated_content = socket.assigns.streaming_content <> text
+    {:noreply, assign(socket, :streaming_content, updated_content)}
+  end
+
+  @impl true
+  def handle_info({:stream_complete, ids, scope}, socket) do
+    ass = socket.assigns
+    content = ass.streaming_content
+    [group_node] = Node.get_all_by_type(MetadataNodes.Group)
+
+    with true <- content != "",
+         {:ok, %{rapport: rapport_node}} <-
+           Roda.Graph.Transaction.add_rapport(
+             %{raw: content, question: ass.question, ids: ids},
+             group_node,
+             scope.organization.id
+           ) do
+      assistant_message = %{
+        role: "assistant",
+        content: content,
+        id: System.unique_integer([:positive])
+      }
+
+      # Step 5: Transform to JSON in separate process (fire and forget)
+      Task.start(fn ->
+        transform_to_json(rapport_node, content)
+      end)
+
+      socket =
+        socket
+        |> assign(:messages, socket.assigns.messages ++ [assistant_message])
+        |> assign(:streaming_content, "")
+        |> assign(:is_streaming, false)
+        |> assign(:step, nil)
+        |> assign(:step_data, %{})
+
+      {:noreply, socket}
+    else
+      _ ->
+        {:noreply, assign(socket, :is_streaming, false)}
+    end
+  end
+
+  @impl true
+  def handle_info({:stream_error, reason}, socket) do
+    error_message =
+      case reason do
+        :rate_limit_exceeded ->
+          gettext("Too many requests. Please wait a few seconds and try again.")
+
+        :bad_api_key ->
+          gettext(
+            "Authentication error with the AI provider. Please check your API configuration."
+          )
+
+        :server_error ->
+          gettext("The AI service is temporarily unavailable. Please try again later.")
+
+        :analysis_failed ->
+          gettext("Failed to analyze the question. Please try again.")
+
+        {:http_error, _status} ->
+          gettext("HTTP error: Unable to connect to the AI service.")
+
+        _ ->
+          gettext("An error occurred")
+      end
+
+    socket =
+      socket
+      |> assign(:is_streaming, false)
+      |> assign(:streaming_content, "")
+      |> assign(:step, nil)
+      |> assign(:step_data, %{})
+      |> put_flash(:error, error_message)
+
+    {:noreply, socket}
+  end
+
+  # ============================================
+  # Helper functions
+  # ============================================
+
+  defp load_rapport(rapport_id) do
+    case Repo.get(Node, rapport_id) do
+      nil -> {:error, :not_found}
+      %Node{type: "rapport"} = node -> {:ok, node}
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp transform_to_json(rapport_node, content) do
+    provider = chat()
+    prompt = transform_prompt(content)
+    response = LLM.generate_object(provider, prompt, report_schema())
+
+    case response do
+      {:ok, %ReqLLM.Response{object: object}} ->
+        Node.node_changeset(rapport_node, MetadataNodes.Rapport, metadata: %{payload: object})
+        |> Repo.update!()
+
+        Logger.info("Rapport saved with structured JSON")
+
+      {:error, reason} ->
+        Logger.error("Failed to transform to JSON: #{inspect(reason)}, saved raw content")
+    end
+  end
+
+  defp transform_prompt(content) do
+    """
+    Transforme ce content en JSON structuré. Ne prends pas en compte la partie conclusion. Extrait les informations suivantes :
+
+    Content:
+    #{content}
+    """
+  end
+
+  defp search_themes(user_question, orga_id) do
+    prompt = """
+    Tu es un expert en analyse de consultations citoyennes (type Grand Débat National).
+
+    QUESTION UTILISATEUR : "#{user_question}"
+
+    TÂCHE :
+    1. **themes** : Identifie 3-10 thèmes pertinents UNIQUEMENT parmi ceux listés ci-dessous.
+    2. **questions** :
+    - Génère 3-5 reformulations de la question qui capturent différents angles :
+      - Une version plus détaillée et explicite
+      - Une version avec synonymes et termes connexes
+      - Une version qui explicite le contexte implicite
+    3. **answers** :
+    - Génère 3-5 contributions citoyennes PROBABLES qu'on pourrait trouver dans un rapport de débat public
+    - Écris comme un citoyen lambda qui s'exprime en réunion publique
+    - Phrases courtes, opinions directes, ton oral
+    - Pas d'analyse, pas de langage académique
+    - Exemples de style : "Il faudrait que...", "Moi je pense que...", "Le problème c'est que...", "On devrait pouvoir..."
+
+
+    THÈMES DISPONIBLES :
+    #{fetch_top_concepts_and_themes(orga_id)}
+    """
+
+    provider = chat()
+
+    schema = %{
+      type: "object",
+      properties: %{
+        themes: %{
+          type: "array",
+          items: %{type: "string"},
+          minItems: 3,
+          maxItems: 10
+        },
+        questions: %{
+          type: "array",
+          items: %{type: "string"},
+          minItems: 1,
+          maxItems: 3
+        },
+        answers: %{
+          type: "array",
+          items: %{type: "string"},
+          minItems: 1,
+          maxItems: 3
+        }
+      },
+      required: ["themes", "questions", "answers"],
+      additionalProperties: false
+    }
+
+    case ReqLLM.generate_object(
+           "#{provider.provider_type}:#{provider.model}",
+           prompt,
+           schema,
+           api_key: provider.api_key,
+           temperature: 0.2
+         ) do
+      {:ok, %ReqLLM.Response{object: object}} -> object
+      {:error, _reason} -> [user_question]
+    end
+  end
+
+  defp fetch_top_concepts_and_themes(orga_id) do
+    themes =
+      Sources.top_values(
+        MetadataEdges.IsMainThemeOf,
+        "theme",
+        orga_id,
+        limit: 0
+      )
+
+    themes <>
+      Sources.top_values(
+        MetadataEdges.IsSubthemeOf,
+        "theme",
+        orga_id,
+        limit: 0
+      )
+  end
+
+  defp report_schema do
+    %{
+      type: "object",
+      properties: %{
+        themes: %{
+          type: "array",
+          items: %{
+            type: "object",
+            properties: %{
+              theme: %{type: "string"},
+              description: %{type: "string"}
+            },
+            required: ["theme", "description"],
+            additionalProperties: false
+          },
+          minItems: 4,
+          maxItems: 10
+        },
+        polarite: %{
+          type: "object",
+          properties: %{
+            consensus: %{
+              type: "array",
+              items: %{
+                type: "object",
+                properties: %{
+                  titre: %{type: "string"},
+                  description: %{type: "string"}
+                },
+                required: ["titre", "description"],
+                additionalProperties: false
+              },
+              minItems: 1,
+              maxItems: 3
+            },
+            clivages: %{
+              type: "array",
+              items: %{
+                type: "object",
+                properties: %{
+                  titre: %{type: "string"},
+                  description: %{type: "string"}
+                },
+                required: ["titre", "description"],
+                additionalProperties: false
+              },
+              minItems: 1,
+              maxItems: 3
+            }
+          },
+          required: ["consensus", "clivages"],
+          additionalProperties: false
+        },
+        idees_majoritaires: %{
+          type: "array",
+          items: %{
+            type: "object",
+            properties: %{
+              titre: %{type: "string"},
+              description: %{type: "string"},
+              frequence: %{type: "string", enum: ["très fréquent", "fréquent", "mentionné"]}
+            },
+            required: ["titre", "description", "frequence"],
+            additionalProperties: false
+          },
+          minItems: 3,
+          maxItems: 6
+        }
+      },
+      required: ["themes", "polarite", "idees_majoritaires"],
+      additionalProperties: false
+    }
+  end
+
+  defp step_label(:analyzing), do: gettext("Analyzing question...")
+  defp step_label(:embedding), do: gettext("Semantic search...")
+  defp step_label(:searching), do: gettext("Retrieving testimonies...")
+  defp step_label(:generating), do: gettext("Generating response...")
+  defp step_label(_), do: ""
+
+  # ============================================
+  # Render
+  # ============================================
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <!-- Templates Modal -->
+    <.modal id="templates-modal">
+      <div class="space-y-4">
+        <h2 class="text-xl font-bold">{gettext("Créer un rapport")}</h2>
+
+        <div class="grid grid-cols-2 gap-4">
+          <button
+            :for={{key, template} <- @templates}
+            phx-click="select_template"
+            phx-value-template={key}
+            class="card bg-base-200 hover:bg-base-300 cursor-pointer p-4 text-left transition-colors"
+          >
+            <div class="font-medium">{template.title}</div>
+            <div class="text-sm opacity-70 mt-1">{template.description}</div>
+          </button>
+        </div>
+      </div>
+    </.modal>
+
+    <!-- Customize Modal -->
+    <.modal id="customize-modal">
+      <div class="space-y-4">
+        <div class="flex items-center gap-2">
+          <button phx-click="back_to_templates" class="btn btn-ghost btn-sm btn-circle">
+            <.icon name="hero-arrow-left" class="w-4 h-4" />
+          </button>
+          <h2 class="text-xl font-bold">{gettext("Créer un rapport")}</h2>
+        </div>
+
+        <%= if @selected_template do %>
+          <div class="bg-base-200 p-4 rounded-lg">
+            <div class="font-semibold">{@templates[@selected_template].title}</div>
+            <div class="text-sm opacity-70">{@templates[@selected_template].description}</div>
+          </div>
+
+          <div>
+            <label class="label">
+              <span class="label-text font-medium">
+                {gettext("Décrivez le rapport que vous souhaitez créer")}
+              </span>
+            </label>
+            <textarea
+              name="prompt"
+              phx-change="update_prompt"
+              phx-debounce="300"
+              class="textarea textarea-bordered w-full h-40"
+              placeholder={gettext("Décrivez votre rapport...")}
+            >{@template_prompt}</textarea>
+          </div>
+
+          <div class="flex justify-end">
+            <.button phx-click="generate_report" class="btn btn-primary">
+              {gettext("Générer")}
+            </.button>
+          </div>
+        <% end %>
+      </div>
+    </.modal>
+
+    <!-- Main 3-column layout -->
+    <div class="flex h-screen bg-base-100">
+      <!-- Sources Panel (left) -->
+      <div class="w-72 border-r border-base-300 p-4 flex flex-col">
+        <h3 class="font-semibold mb-2">{gettext("Sources")}</h3>
+        <p class="text-xs text-base-content/60 mb-4">
+          {length(@done_sources)} {gettext("processed sources")}
+        </p>
+
+        <div class="flex-1 overflow-y-auto space-y-2">
+          <div
+            :for={source <- @done_sources}
+            class="card card-compact bg-base-200"
+          >
+            <div class="card-body p-2">
+              <p class="font-medium text-sm truncate">
+                {source.city || gettext("Unknown city")}
+              </p>
+              <p class="text-xs text-base-content/60 truncate">
+                {source.department || gettext("N/A")} · {source.region || gettext("N/A")}
+              </p>
+            </div>
+          </div>
+
+          <div :if={@done_sources == []} class="text-center text-base-content/50 py-8">
+            <.icon name="hero-document-text" class="w-8 h-8 mx-auto mb-2 opacity-50" />
+            <p class="text-sm">{gettext("No processed sources")}</p>
+          </div>
+        </div>
+      </div>
+      
+    <!-- Discussion Panel (center) -->
+      <div class="flex-1 flex flex-col">
+        <div class="border-b border-base-300 p-4">
+          <h3 class="font-semibold">{gettext("Discussion")}</h3>
+        </div>
+        
+    <!-- Step indicator -->
+        <div :if={@step && @step != :done} class="px-4 py-2 bg-base-200">
+          <div class="flex items-center gap-2 text-sm text-base-content/70">
+            <span class="loading loading-spinner loading-sm"></span>
+            <span>{step_label(@step)}</span>
+            <span :if={@step_data[:themes]} class="badge badge-ghost badge-sm">
+              {length(@step_data[:themes])} {gettext("themes")}
+            </span>
+            <span :if={@step_data[:quotes_count]} class="badge badge-ghost badge-sm">
+              {@step_data[:quotes_count]} {gettext("testimonies")}
+            </span>
+          </div>
+        </div>
+        
+    <!-- Messages -->
+        <div class="flex-1 overflow-y-auto p-4 space-y-4" id="messages-container">
+          <%= if @messages == [] and not @is_streaming do %>
+            <div class="text-center text-base-content/50 mt-8">
+              <.icon name="hero-chat-bubble-left-right" class="w-12 h-12 mx-auto mb-2 opacity-50" />
+              <p>{gettext("Commencez une conversation ou générez un rapport")}</p>
+            </div>
+          <% end %>
+
+          <%= for message <- @messages do %>
+            <div class={[
+              "chat",
+              if(message.role == "user", do: "chat-end", else: "chat-start")
+            ]}>
+              <div
+                id={"message-#{message.id}"}
+                class="chat-bubble prose prose-sm max-w-none"
+                phx-hook="MarkdownCitations"
+                data-content={message.content}
+                data-citation-map="{}"
+                data-modals-html=""
+              >
+              </div>
+            </div>
+          <% end %>
+          
+    <!-- Streaming content -->
+          <%= if @is_streaming and @streaming_content != "" do %>
+            <div class="chat chat-start">
+              <div
+                id="streaming-content"
+                class="chat-bubble prose prose-sm max-w-none"
+                phx-hook="MarkdownCitations"
+                data-content={@streaming_content}
+                data-citation-map="{}"
+                data-modals-html=""
+                phx-update="ignore"
+              >
+                <span class="loading loading-dots loading-xs"></span>
+              </div>
+            </div>
+          <% end %>
+
+          <%= if @is_streaming and @streaming_content == "" do %>
+            <div class="chat chat-start">
+              <div class="chat-bubble">
+                <span class="loading loading-dots loading-sm"></span>
+              </div>
+            </div>
+          <% end %>
+        </div>
+        
+    <!-- Input -->
+        <div class="border-t border-base-300 p-4">
+          <form phx-submit="send_message" class="flex gap-2">
+            <.input
+              type="textarea"
+              name="message"
+              value={@input_value}
+              placeholder={gettext("Commencez à écrire...")}
+              disabled={@is_streaming}
+              class="flex-1 textarea textarea-bordered"
+              rows="2"
+            />
+            <.button class="btn btn-primary self-end" disabled={@is_streaming}>
+              <%= if @is_streaming do %>
+                <span class="loading loading-spinner loading-sm"></span>
+              <% else %>
+                <.icon name="hero-paper-airplane" class="w-5 h-5" />
+              <% end %>
+            </.button>
+          </form>
+        </div>
+      </div>
+      
+    <!-- Studio Panel (right) -->
+      <div class="w-80 border-l border-base-300 p-4">
+        <h3 class="font-semibold mb-4">{gettext("Studio")}</h3>
+
+        <button
+          phx-click="open_module"
+          phx-value-module="reports"
+          class="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-base-200 cursor-pointer transition-colors"
+        >
+          <.icon name="hero-document-text" class="w-5 h-5" />
+          <div class="flex-1 text-left">
+            <div class="font-medium">{gettext("Rapports")}</div>
+          </div>
+          <.icon name="hero-pencil" class="w-4 h-4 opacity-50" />
+        </button>
+
+        <div class="divider"></div>
+
+        <div class="text-sm font-medium mb-2">{gettext("Rapports générés")}</div>
+        <div class="flex-1 overflow-y-auto space-y-2">
+          <div :if={@rapport_id} class="card card-compact bg-base-200">
+            <div class="card-body p-2">
+              <p class="font-medium text-sm truncate">
+                {gettext("Rapport #1")}
+              </p>
+              <p class="text-xs text-base-content/60 truncate"></p>
+            </div>
+            <div class="card-body p-2">
+              <p class="font-medium text-sm truncate">
+                {gettext("Grid")}
+              </p>
+              <p class="text-xs text-base-content/60 truncate"></p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    """
+  end
+end
