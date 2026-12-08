@@ -71,6 +71,12 @@ defmodule RodaWeb.Router do
 
       live "/orgas/:orga_id/projects/:project_id/lucille9", Lucille9Live
       live "/orgas/:orga_id/projects/:project_id/lucille9/:session_id", Lucille9Live
+
+      live "/orgas/:orga_id/projects/:project_id/lucille10", Lucille10Live
+      live "/orgas/:orga_id/projects/:project_id/lucille10/:session_id", Lucille10Live
+
+      live "/orgas/:orga_id/projects/:project_id/lucille11", Lucille11Live
+      live "/orgas/:orga_id/projects/:project_id/lucille11/:session_id", Lucille11Live
     end
   end
 

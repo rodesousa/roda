@@ -1,0 +1,530 @@
+<div class="min-h-screen bg-base-200 flex">
+  <!-- Sidebar: Pistes -->
+  <aside class="w-64 bg-base-100 shadow-lg border-r border-base-300 flex flex-col">
+    <div class="p-4 border-b border-base-300">
+      <h2 class="text-lg font-bold flex items-center gap-2">
+        <.icon name="hero-light-bulb" class="w-5 h-5 text-primary" />
+        {gettext("Mes Pistes")}
+      </h2>
+      <p class="text-xs opacity-60 mt-1">
+        {gettext("Hypotheses exploratoires")}
+      </p>
+    </div>
+
+    <!-- Marked quotes actions -->
+    <%= if MapSet.size(@marked_quote_ids) > 0 do %>
+      <div class="p-3 mx-2 mt-2 bg-warning/10 rounded-lg border border-warning/30">
+        <p class="text-sm font-medium flex items-center gap-1 mb-2">
+          <.icon name="hero-star-solid" class="w-4 h-4 text-warning" />
+          {gettext("%{count} quotes marquees", count: MapSet.size(@marked_quote_ids))}
+        </p>
+        <div class="flex gap-2">
+          <%= if last_modified_piste(assigns) && @pistes != [] do %>
+            <button
+              class="btn btn-sm btn-primary flex-1"
+              phx-click="piste:add_to_last"
+              title={last_modified_piste(assigns).metadata["name"]}
+            >
+              <.icon name="hero-plus" class="w-3 h-3" />
+              {truncate_name(last_modified_piste(assigns).metadata["name"], 12)}
+            </button>
+          <% end %>
+          <button
+            class="btn btn-sm btn-outline flex-1"
+            phx-click="piste:open_associate_modal"
+          >
+            {gettext("Associer")}
+          </button>
+        </div>
+      </div>
+    <% end %>
+
+    <!-- Pistes list -->
+    <div class="flex-1 overflow-y-auto p-2">
+      <%= if @pistes == [] do %>
+        <div class="text-center py-8 opacity-60">
+          <.icon name="hero-folder-open" class="w-12 h-12 mx-auto mb-2 opacity-30" />
+          <p class="text-sm">{gettext("Aucune Piste")}</p>
+          <p class="text-xs mt-1">{gettext("Marquez des quotes puis creez une Piste")}</p>
+        </div>
+      <% else %>
+        <ul class="menu menu-sm bg-base-100 rounded-box">
+          <%= for piste <- @pistes do %>
+            <li>
+              <a
+                phx-click="select_piste"
+                phx-value-id={piste.id}
+                class={if @selected_piste && @selected_piste.id == piste.id, do: "active", else: ""}
+              >
+                <div class="flex flex-col items-start gap-1 w-full">
+                  <span class="font-medium truncate w-full">{piste.metadata["name"]}</span>
+                  <div class="flex items-center gap-2 w-full">
+                    <span class={"badge badge-xs #{piste_status_class(piste.metadata["status"])}"}>
+                      {piste_status_label(piste.metadata["status"])}
+                    </span>
+                    <span class="text-xs opacity-60">
+                      {length(piste.metadata["quote_ids"] || [])} quotes
+                    </span>
+                  </div>
+                </div>
+              </a>
+            </li>
+          <% end %>
+        </ul>
+      <% end %>
+    </div>
+
+    <!-- Create Piste button -->
+    <div class="p-4 border-t border-base-300">
+      <button
+        class="btn btn-primary btn-sm w-full gap-2"
+        phx-click="show_piste_modal"
+        disabled={MapSet.size(@marked_quote_ids) == 0}
+      >
+        <.icon name="hero-plus" class="w-4 h-4" />
+        {gettext("Creer une Piste")}
+        <%= if MapSet.size(@marked_quote_ids) > 0 do %>
+          <span class="badge badge-sm">{MapSet.size(@marked_quote_ids)}</span>
+        <% end %>
+      </button>
+
+      <%= if MapSet.size(@marked_quote_ids) > 0 do %>
+        <button
+          class="btn btn-ghost btn-xs w-full mt-2"
+          phx-click="clear_marked_quotes"
+        >
+          {gettext("Effacer la selection")}
+        </button>
+      <% end %>
+    </div>
+  </aside>
+
+  <!-- Main content area -->
+  <main class="flex-1 flex flex-col">
+    <!-- Header -->
+    <div class="navbar bg-base-100 shadow-sm px-4">
+      <div class="flex-1">
+        <.link
+          :if={@session_id}
+          navigate={~p"/orgas/#{@current_scope.organization.id}/projects/#{@current_scope.project.id}/lucille8/#{@session_id}"}
+          class="btn btn-ghost btn-sm gap-2"
+        >
+          <.icon name="hero-arrow-left" class="w-4 h-4" />
+          {gettext("Retour")}
+        </.link>
+        <h1 class="text-xl font-bold ml-4">
+          {gettext("Lucille 10 - Explorer")}
+        </h1>
+      </div>
+
+      <div class="flex-none">
+        <span class="text-sm opacity-60">
+          {gettext("%{count} temoignages", count: @total)}
+        </span>
+      </div>
+    </div>
+
+    <!-- Content: Grid + Similar Panel -->
+    <div class="flex-1 flex">
+      <!-- Quotes Grid -->
+      <div class={if @view_mode == :similar, do: "w-1/2", else: "w-full"}>
+        <div class="p-4 h-full">
+          <div class="card bg-base-100 shadow-xl h-full">
+            <div class="card-body p-4">
+              <div class="overflow-x-auto">
+                <table class="table table-zebra table-sm">
+                  <thead>
+                    <tr>
+                      <th class="w-8"></th>
+                      <th>{gettext("Citation")}</th>
+                      <th class="w-24">{gettext("Region")}</th>
+                      <th class="w-32">{gettext("Actions")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <%= for row <- paginated_rows(assigns) do %>
+                      <tr class={if MapSet.member?(@marked_quote_ids, row["id"]), do: "bg-primary/10", else: ""}>
+                        <td>
+                          <button
+                            class="btn btn-ghost btn-xs"
+                            phx-click="toggle_mark_quote"
+                            phx-value-id={row["id"]}
+                          >
+                            <%= if MapSet.member?(@marked_quote_ids, row["id"]) do %>
+                              <.icon name="hero-star-solid" class="w-4 h-4 text-warning" />
+                            <% else %>
+                              <.icon name="hero-star" class="w-4 h-4 opacity-30" />
+                            <% end %>
+                          </button>
+                        </td>
+                        <td class="max-w-md">
+                          <p class="truncate" title={row["quote"]}>{row["quote"]}</p>
+                        </td>
+                        <td>
+                          <span class="badge badge-ghost badge-sm">{row["region"]}</span>
+                        </td>
+                        <td>
+                          <button
+                            class="btn btn-primary btn-xs gap-1"
+                            phx-click="quote:find_similar"
+                            phx-value-id={row["id"]}
+                          >
+                            <.icon name="hero-magnifying-glass" class="w-3 h-3" />
+                            {gettext("Similaires")}
+                          </button>
+                        </td>
+                      </tr>
+                    <% end %>
+                  </tbody>
+                </table>
+              </div>
+
+              <!-- Pagination -->
+              <%= if @total_pages > 1 do %>
+                <div class="flex items-center justify-between mt-4 pt-4 border-t border-base-300">
+                  <span class="text-sm opacity-60">
+                    {gettext("Page %{current} sur %{total}", current: @page, total: @total_pages)}
+                  </span>
+                  <div class="join">
+                    <button
+                      class="join-item btn btn-sm"
+                      phx-click="change_page"
+                      phx-value-page={@page - 1}
+                      disabled={@page <= 1}
+                    >
+                      <.icon name="hero-chevron-left" class="w-4 h-4" />
+                    </button>
+                    <%= for p <- max(1, @page - 2)..min(@total_pages, @page + 2) do %>
+                      <button
+                        class={"join-item btn btn-sm #{if p == @page, do: "btn-active", else: ""}"}
+                        phx-click="change_page"
+                        phx-value-page={p}
+                      >
+                        {p}
+                      </button>
+                    <% end %>
+                    <button
+                      class="join-item btn btn-sm"
+                      phx-click="change_page"
+                      phx-value-page={@page + 1}
+                      disabled={@page >= @total_pages}
+                    >
+                      <.icon name="hero-chevron-right" class="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              <% end %>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Similar Quotes Panel (appears when searching) -->
+      <%= if @view_mode == :similar do %>
+        <div class="w-1/2 border-l border-base-300 bg-base-100">
+          <div class="p-4 border-b border-base-300 flex justify-between items-center">
+            <div>
+              <h3 class="font-bold">{gettext("Quotes similaires")}</h3>
+              <p class="text-xs opacity-60">
+                {gettext("Basees sur la similarite semantique")}
+              </p>
+            </div>
+            <div class="flex gap-2">
+              <button
+                class="btn btn-ghost btn-sm"
+                phx-click="mark_similar_quotes"
+                disabled={@similar_quotes == []}
+              >
+                <.icon name="hero-star" class="w-4 h-4" />
+                {gettext("Marquer tout")}
+              </button>
+              <button class="btn btn-ghost btn-sm" phx-click="close_similar_panel">
+                <.icon name="hero-x-mark" class="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div class="p-4 overflow-y-auto" style="max-height: calc(100vh - 200px);">
+            <%= if @similar_loading do %>
+              <div class="flex items-center justify-center py-12">
+                <span class="loading loading-spinner loading-lg text-primary"></span>
+              </div>
+            <% else %>
+              <%= if @similar_quotes == [] do %>
+                <div class="text-center py-12 opacity-60">
+                  <.icon name="hero-magnifying-glass" class="w-12 h-12 mx-auto mb-2 opacity-30" />
+                  <p>{gettext("Aucune quote similaire trouvee")}</p>
+                </div>
+              <% else %>
+                <div class="space-y-3">
+                  <%= for quote <- @similar_quotes do %>
+                    <div class={[
+                      "card bg-base-200 shadow-sm hover:shadow-md transition-shadow",
+                      if(MapSet.member?(@marked_quote_ids, quote.id), do: "ring-2 ring-primary", else: "")
+                    ]}>
+                      <div class="card-body p-3">
+                        <div class="flex justify-between items-start gap-2">
+                          <p class="text-sm flex-1">{quote.quote}</p>
+                          <button
+                            class="btn btn-ghost btn-xs"
+                            phx-click="toggle_mark_quote"
+                            phx-value-id={quote.id}
+                          >
+                            <%= if MapSet.member?(@marked_quote_ids, quote.id) do %>
+                              <.icon name="hero-star-solid" class="w-4 h-4 text-warning" />
+                            <% else %>
+                              <.icon name="hero-star" class="w-4 h-4 opacity-30" />
+                            <% end %>
+                          </button>
+                        </div>
+                        <div class="flex items-center gap-2 mt-2">
+                          <span class="badge badge-primary badge-sm">
+                            {format_score(quote.score)}
+                          </span>
+                          <span class="badge badge-ghost badge-xs">{quote.region}</span>
+                          <%= if quote.city != "" do %>
+                            <span class="text-xs opacity-60">{quote.city}</span>
+                          <% end %>
+                        </div>
+                      </div>
+                    </div>
+                  <% end %>
+                </div>
+              <% end %>
+            <% end %>
+          </div>
+        </div>
+      <% end %>
+
+      <!-- Piste Detail Panel -->
+      <%= if @view_mode == :piste_detail && @selected_piste do %>
+        <div class="w-1/2 border-l border-base-300 bg-base-100">
+          <div class="p-4 border-b border-base-300 flex justify-between items-center">
+            <div>
+              <h3 class="font-bold">{@selected_piste.metadata["name"]}</h3>
+              <div class="flex items-center gap-2 mt-1">
+                <span class={"badge badge-sm #{piste_status_class(@selected_piste.metadata["status"])}"}>
+                  {piste_status_label(@selected_piste.metadata["status"])}
+                </span>
+                <span class="text-xs opacity-60">
+                  {length(@selected_piste.metadata["quote_ids"] || [])} quotes
+                </span>
+              </div>
+            </div>
+            <div class="flex gap-2">
+              <button
+                class="btn btn-error btn-sm"
+                phx-click="delete_piste"
+                phx-value-id={@selected_piste.id}
+                data-confirm={gettext("Supprimer cette Piste ?")}
+              >
+                <.icon name="hero-trash" class="w-4 h-4" />
+              </button>
+              <button class="btn btn-ghost btn-sm" phx-click="back_to_grid">
+                <.icon name="hero-x-mark" class="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div class="p-4">
+            <%= if @selected_piste.metadata["notes"] do %>
+              <div class="mb-4">
+                <h4 class="text-sm font-semibold mb-1">{gettext("Notes")}</h4>
+                <p class="text-sm opacity-80">{@selected_piste.metadata["notes"]}</p>
+              </div>
+            <% end %>
+
+            <div class="alert alert-info mb-4">
+              <.icon name="hero-information-circle" class="w-5 h-5" />
+              <div>
+                <p class="text-sm">
+                  {gettext("Cette Piste est en mode brouillon.")}
+                </p>
+                <p class="text-xs opacity-80 mt-1">
+                  {gettext("Testez-la (Mode 2) avant de l'analyser.")}
+                </p>
+              </div>
+            </div>
+
+            <h4 class="text-sm font-semibold mb-2">{gettext("Quotes de cette Piste")}</h4>
+            <p class="text-xs opacity-60 mb-4">
+              {gettext("Fonctionnalite a venir dans la Phase 1")}
+            </p>
+          </div>
+        </div>
+      <% end %>
+    </div>
+  </main>
+</div>
+
+<!-- Modal: Create Piste -->
+<dialog id="piste_modal" class={["modal", if(@show_piste_modal, do: "modal-open", else: "")]}>
+  <div class="modal-box">
+    <h3 class="font-bold text-lg mb-4">
+      <.icon name="hero-light-bulb" class="w-5 h-5 inline text-primary" />
+      {gettext("Creer une Piste")}
+    </h3>
+
+    <form phx-submit="create_piste">
+      <div class="form-control mb-4">
+        <label class="label">
+          <span class="label-text">{gettext("Nom de la Piste")}</span>
+        </label>
+        <input
+          type="text"
+          name="name"
+          class="input input-bordered"
+          placeholder={gettext("Ex: Sentiment d'abandon territorial")}
+          required
+        />
+      </div>
+
+      <div class="form-control mb-4">
+        <label class="label">
+          <span class="label-text">{gettext("Notes (optionnel)")}</span>
+        </label>
+        <textarea
+          name="notes"
+          class="textarea textarea-bordered"
+          placeholder={gettext("Observations, intuitions...")}
+          rows="3"
+        ></textarea>
+      </div>
+
+      <div class="alert alert-warning mb-4">
+        <.icon name="hero-exclamation-triangle" class="w-5 h-5" />
+        <div>
+          <p class="text-sm font-medium">{gettext("Rappel methodologique")}</p>
+          <p class="text-xs">
+            {gettext("Une Piste n'est pas une verite. C'est une hypothese a tester.")}
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between">
+        <span class="text-sm opacity-60">
+          {gettext("%{count} quotes selectionnees", count: MapSet.size(@marked_quote_ids))}
+        </span>
+        <div class="modal-action mt-0">
+          <button type="button" class="btn btn-ghost" phx-click="close_piste_modal">
+            {gettext("Annuler")}
+          </button>
+          <button type="submit" class="btn btn-primary">
+            {gettext("Creer")}
+          </button>
+        </div>
+      </div>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop">
+    <button phx-click="close_piste_modal">{gettext("Fermer")}</button>
+  </form>
+</dialog>
+
+<!-- Modal: Associate quotes to Piste -->
+<dialog id="associate_modal" class={["modal", if(@show_associate_modal, do: "modal-open", else: "")]}>
+  <div class="modal-box">
+    <h3 class="font-bold text-lg mb-4">
+      <.icon name="hero-link" class="w-5 h-5 inline text-primary" />
+      {gettext("Associer %{count} quotes", count: MapSet.size(@marked_quote_ids))}
+    </h3>
+
+    <form phx-submit="piste:confirm_associate">
+      <!-- Mode selection: Create -->
+      <div class="form-control mb-4">
+        <label class="label cursor-pointer justify-start gap-3">
+          <input
+            type="radio"
+            name="associate_mode"
+            class="radio radio-primary"
+            checked={@associate_mode == :create}
+            phx-click="piste:set_associate_mode"
+            phx-value-mode="create"
+          />
+          <span class="label-text font-medium">{gettext("Nouvelle Piste")}</span>
+        </label>
+      </div>
+
+      <!-- New Piste form (shown when create mode) -->
+      <%= if @associate_mode == :create do %>
+        <div class="ml-7 mb-4 space-y-3">
+          <div class="form-control">
+            <input
+              type="text"
+              name="name"
+              class="input input-bordered input-sm"
+              placeholder={gettext("Nom de la Piste")}
+            />
+          </div>
+          <div class="form-control">
+            <input
+              type="text"
+              name="notes"
+              class="input input-bordered input-sm"
+              placeholder={gettext("Notes (optionnel)")}
+            />
+          </div>
+        </div>
+      <% end %>
+
+      <!-- Mode selection: Existing -->
+      <div class="form-control mb-4">
+        <label class="label cursor-pointer justify-start gap-3">
+          <input
+            type="radio"
+            name="associate_mode"
+            class="radio radio-primary"
+            checked={@associate_mode == :existing}
+            phx-click="piste:set_associate_mode"
+            phx-value-mode="existing"
+            disabled={@pistes == []}
+          />
+          <span class={["label-text font-medium", if(@pistes == [], do: "opacity-50", else: "")]}>
+            {gettext("Piste existante")}
+          </span>
+        </label>
+      </div>
+
+      <!-- Existing Pistes list (shown when existing mode) -->
+      <%= if @associate_mode == :existing do %>
+        <div class="ml-7 mb-4 max-h-48 overflow-y-auto">
+          <div class="space-y-1">
+            <%= for piste <- @pistes do %>
+              <label class={[
+                "flex items-center gap-3 p-2 rounded cursor-pointer hover:bg-base-200",
+                if(@selected_piste_id == piste.id, do: "bg-primary/10 ring-1 ring-primary", else: "")
+              ]}>
+                <input
+                  type="radio"
+                  name="selected_piste"
+                  class="radio radio-sm radio-primary"
+                  checked={@selected_piste_id == piste.id}
+                  phx-click="piste:select_for_associate"
+                  phx-value-id={piste.id}
+                />
+                <div class="flex-1">
+                  <span class="font-medium text-sm">{piste.metadata["name"]}</span>
+                  <span class="text-xs opacity-60 ml-2">
+                    ({length(piste.metadata["quote_ids"] || [])} quotes)
+                  </span>
+                </div>
+              </label>
+            <% end %>
+          </div>
+        </div>
+      <% end %>
+
+      <div class="modal-action">
+        <button type="button" class="btn btn-ghost" phx-click="piste:close_associate_modal">
+          {gettext("Annuler")}
+        </button>
+        <button type="submit" class="btn btn-primary">
+          {gettext("Confirmer")}
+        </button>
+      </div>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop">
+    <button phx-click="piste:close_associate_modal">{gettext("Fermer")}</button>
+  </form>
+</dialog>

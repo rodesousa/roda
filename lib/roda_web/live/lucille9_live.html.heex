@@ -1,0 +1,196 @@
+<div class="min-h-screen bg-base-200">
+  <!-- Header -->
+  <div class="navbar bg-base-100 shadow-sm px-4">
+    <div class="flex-1">
+      <.link
+        :if={@session_id}
+        navigate={~p"/orgas/#{@current_scope.organization.id}/projects/#{@current_scope.project.id}/lucille7/#{@session_id}"}
+        class="btn btn-ghost btn-sm gap-2"
+      >
+        <.icon name="hero-arrow-left" class="w-4 h-4" />
+        {gettext("Retour a Lucille7")}
+      </.link>
+      <h1 class="text-xl font-bold ml-4">{gettext("Pipeline Methodologique")}</h1>
+    </div>
+
+    <!-- Analysis selector dropdown -->
+    <div :if={@analyses != []} class="flex-none">
+      <div class="dropdown dropdown-end">
+        <div tabindex="0" role="button" class="btn btn-ghost btn-sm gap-2">
+          <.icon name="hero-document-text" class="w-4 h-4" />
+          <%= if @selected_analysis do %>
+            {@selected_analysis.metadata["title"] || gettext("Analyse")}
+          <% else %>
+            {gettext("Selectionner une analyse")}
+          <% end %>
+          <.icon name="hero-chevron-down" class="w-4 h-4" />
+        </div>
+        <ul tabindex="0" class="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-72">
+          <%= for analysis <- @analyses do %>
+            <li>
+              <.link
+                patch={~p"/orgas/#{@current_scope.organization.id}/projects/#{@current_scope.project.id}/lucille9/#{@session_id}?analysis_id=#{analysis.id}"}
+                class={if @selected_analysis && @selected_analysis.id == analysis.id, do: "active", else: ""}
+              >
+                <span class="truncate">{analysis.metadata["title"] || gettext("Analyse sans titre")}</span>
+              </.link>
+            </li>
+          <% end %>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main content -->
+  <div class="p-6 max-w-4xl mx-auto">
+    <%= if @selected_analysis do %>
+      <%= if has_methodology?(@selected_analysis) do %>
+        <!-- New format: 4 steps pipeline -->
+        <div class="card bg-base-100 shadow-xl">
+          <div class="card-body">
+            <h2 class="card-title mb-6">
+              <.icon name="hero-light-bulb" class="w-6 h-6 text-primary" />
+              {gettext("Comprendre l'analyse")}
+            </h2>
+
+            <!-- Step 1: Theme identification -->
+            <.pipeline_step number={1} title={gettext("Identification des themes")} icon="hero-magnifying-glass">
+              <p class="text-sm opacity-80 mb-3">
+                {gettext("L'IA a analyse un echantillon de temoignages pour identifier les themes principaux.")}
+              </p>
+
+              <%= if get_detected_themes(@selected_analysis) != [] do %>
+                <div class="flex flex-wrap gap-2">
+                  <%= for theme <- get_detected_themes(@selected_analysis) do %>
+                    <div class="badge badge-outline badge-lg">
+                      {theme["theme"] || theme}
+                    </div>
+                  <% end %>
+                </div>
+              <% else %>
+                <p class="text-sm italic opacity-60">{gettext("Aucun theme detecte")}</p>
+              <% end %>
+            </.pipeline_step>
+
+            <!-- Step 2: Methodological choice -->
+            <.pipeline_step number={2} title={gettext("Choix methodologique")} icon="hero-beaker">
+              <%= if get_methodological_justification(@selected_analysis) != "" do %>
+                <div class="bg-base-200 rounded-lg p-4 mb-3">
+                  <p class="text-sm italic">
+                    "{get_methodological_justification(@selected_analysis)}"
+                  </p>
+                </div>
+              <% end %>
+
+              <%= if get_planned_tools(@selected_analysis) != [] do %>
+                <p class="text-sm font-medium mb-2">{gettext("Tools selectionnes :")}</p>
+                <ul class="list-disc list-inside text-sm opacity-80">
+                  <%= for tool <- get_planned_tools(@selected_analysis) do %>
+                    <li>
+                      <span class="font-mono text-xs bg-base-300 px-1 rounded">{tool["tool"]}</span>
+                      <%= if tool["topic"] do %>
+                        <span class="opacity-60">({tool["topic"]})</span>
+                      <% end %>
+                    </li>
+                  <% end %>
+                </ul>
+              <% end %>
+            </.pipeline_step>
+
+            <!-- Step 3: Vectorial classification -->
+            <.pipeline_step number={3} title={gettext("Classification vectorielle")} icon="hero-cube-transparent">
+              <div class="prose prose-sm max-w-none mb-4">
+                {raw(embedding_explanation())}
+              </div>
+
+              <%= for {tool, index} <- Enum.with_index(get_tool_results(@selected_analysis)) do %>
+                <div class="card bg-base-200 mb-4">
+                  <div class="card-body p-4">
+                    <h4 class="font-semibold text-sm mb-2">
+                      {tool["topic"] || gettext("Analyse")}
+                      <span class="badge badge-ghost badge-sm ml-2">{tool["type"]}</span>
+                    </h4>
+
+                    <p class="text-xs opacity-70 mb-3">{tool_to_methodology(tool["type"])}</p>
+
+                    <!-- Poles/opinions as bars -->
+                    <div class="space-y-2">
+                      <%= for pole <- (tool["poles"] || tool["opinions"] || []) do %>
+                        <div class="flex items-center gap-2">
+                          <span class="text-xs w-24 truncate" title={pole["label"]}>{pole["label"]}</span>
+                          <div class="flex-1 bg-base-300 rounded-full h-4">
+                            <div
+                              class="bg-primary rounded-full h-4 flex items-center justify-end pr-2"
+                              style={"width: #{min(100, (pole["count"] || 0) / max(1, Enum.max_by(tool["poles"] || tool["opinions"] || [%{"count" => 1}], & &1["count"])["count"]) * 100)}%"}
+                            >
+                              <span class="text-xs text-primary-content font-medium">{pole["count"]}</span>
+                            </div>
+                          </div>
+                        </div>
+                      <% end %>
+                    </div>
+                  </div>
+                </div>
+              <% end %>
+            </.pipeline_step>
+
+            <!-- Step 4: Report writing -->
+            <.pipeline_step number={4} title={gettext("Redaction du rapport")} icon="hero-document-text">
+              <p class="text-sm opacity-80 mb-3">
+                {gettext("L'IA a redige le rapport en utilisant les metriques ci-dessus et le corpus complet de citations.")}
+              </p>
+
+              <.link
+                :if={@session_id}
+                navigate={~p"/orgas/#{@current_scope.organization.id}/projects/#{@current_scope.project.id}/lucille7/#{@session_id}?analysis_id=#{@selected_analysis.id}"}
+                class="btn btn-primary btn-sm gap-2"
+              >
+                <.icon name="hero-document-text" class="w-4 h-4" />
+                {gettext("Voir le rapport complet")}
+              </.link>
+            </.pipeline_step>
+          </div>
+        </div>
+      <% else %>
+        <!-- Legacy format: fallback -->
+        <div class="alert alert-warning mb-4">
+          <.icon name="hero-exclamation-triangle" class="w-5 h-5" />
+          <span>{gettext("Cette analyse utilise un ancien format. Les donnees du pipeline ne sont pas disponibles.")}</span>
+        </div>
+
+        <div class="card bg-base-100 shadow-xl">
+          <div class="card-body">
+            <h2 class="card-title">{gettext("Resultats de l'analyse")}</h2>
+
+            <%= for tool <- get_tool_results(@selected_analysis) do %>
+              <div class="card bg-base-200 mb-4">
+                <div class="card-body p-4">
+                  <h4 class="font-semibold">{tool["topic"] || gettext("Analyse")}</h4>
+                  <div class="space-y-2 mt-2">
+                    <%= for pole <- (tool["poles"] || tool["opinions"] || []) do %>
+                      <div class="flex justify-between items-center">
+                        <span class="text-sm">{pole["label"]}</span>
+                        <span class="badge badge-primary">{pole["count"]}</span>
+                      </div>
+                    <% end %>
+                  </div>
+                </div>
+              </div>
+            <% end %>
+          </div>
+        </div>
+      <% end %>
+    <% else %>
+      <!-- No analysis selected -->
+      <div class="card bg-base-100 shadow-xl">
+        <div class="card-body items-center text-center">
+          <.icon name="hero-document-magnifying-glass" class="w-16 h-16 opacity-30" />
+          <h2 class="card-title mt-4">{gettext("Aucune analyse selectionnee")}</h2>
+          <p class="opacity-60">
+            {gettext("Selectionnez une analyse dans le menu deroulant pour visualiser le pipeline methodologique.")}
+          </p>
+        </div>
+      </div>
+    <% end %>
+  </div>
+</div>

@@ -139,6 +139,8 @@ defmodule Roda.Analysis.Orchestrators.Turn2 do
     - `user_request`: The user's original analysis request
     - `quotes`: List of quote maps with "quote" key
     - `tool_results`: List of `{tool_module, {:ok, result}}` tuples from tools execution
+    - `opts`: Optional keyword list
+      - `:methodological_context` - Markdown block with exceptions, counter-examples, geo data
 
   ## Returns
     - `{:ok, prompt_string}` on success
@@ -147,8 +149,10 @@ defmodule Roda.Analysis.Orchestrators.Turn2 do
   ## Example
 
       iex> {:ok, prompt} = Turn2.build_prompt("Analyse les positions", quotes, tool_results)
+      iex> {:ok, prompt} = Turn2.build_prompt("Analyse", quotes, tool_results, methodological_context: "## Context...")
   """
-  def build_prompt(user_request, quotes, tool_results) do
+  def build_prompt(user_request, quotes, tool_results, opts \\ []) do
+    methodological_context = Keyword.get(opts, :methodological_context)
     # Start with base prompt
     base_prompt =
       @prompt_template
@@ -169,6 +173,14 @@ defmodule Roda.Analysis.Orchestrators.Turn2 do
     prompt_with_tools = String.replace(prompt_with_tools, "\n{tool_results}", "")
     prompt_with_tools = String.replace(prompt_with_tools, "{tool_results}", "")
 
+    # Inject methodological context if provided (before REGLES ABSOLUES)
+    prompt_with_context =
+      if methodological_context do
+        inject_methodological_context(prompt_with_tools, methodological_context)
+      else
+        prompt_with_tools
+      end
+
     # Build all quotes list and fit to context
     quotes_builder = fn quote_list ->
       quote_list
@@ -179,7 +191,7 @@ defmodule Roda.Analysis.Orchestrators.Turn2 do
     case Tiktoken.fit_to_context(quotes, quotes_builder, step: 50, reserve: 8000) do
       {:ok, quotes_text, count} ->
         Logger.info("Fitted #{count}/#{length(quotes)} quotes into context")
-        final_prompt = String.replace(prompt_with_tools, "{all_quotes}", quotes_text)
+        final_prompt = String.replace(prompt_with_context, "{all_quotes}", quotes_text)
         {:ok, final_prompt}
 
       {:error, reason} ->
@@ -266,6 +278,16 @@ defmodule Roda.Analysis.Orchestrators.Turn2 do
   # ===========================================================================
   # Private Helpers
   # ===========================================================================
+
+  # Injects the methodological context before the REGLES ABSOLUES section.
+  # This provides the LLM with exceptions, counter-examples, and geo dispersion data.
+  defp inject_methodological_context(prompt, context) do
+    String.replace(
+      prompt,
+      "# RÈGLES ABSOLUES",
+      context <> "\n\n# RÈGLES ABSOLUES"
+    )
+  end
 
   # Unwrap {:ok, result} tuples from execute_tools
   defp format_result({:ok, result}), do: format_result(result)

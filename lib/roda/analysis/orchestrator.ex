@@ -135,6 +135,7 @@ defmodule Roda.Analysis.Orchestrator do
       - `:provider` - LLM provider for chat (required)
       - `:provider_embedding` - Provider for embeddings (required)
       - `:progress_pid` - Optional PID for progress updates
+      - `:methodological_context` - Optional markdown context for Phase 3 analysis
 
   ## Returns
     `{:ok, %{content: analysis, tool_results: [...], turn1: %{...}}}` or `{:error, reason}`
@@ -159,6 +160,7 @@ defmodule Roda.Analysis.Orchestrator do
     provider = Keyword.fetch!(opts, :provider)
     provider_embedding = Keyword.fetch!(opts, :provider_embedding)
     progress_pid = Keyword.get(opts, :progress_pid)
+    methodological_context = Keyword.get(opts, :methodological_context)
 
     # Measure Turn 1
     {turn1_time, turn1_result} =
@@ -177,7 +179,9 @@ defmodule Roda.Analysis.Orchestrator do
 
       Logger.info("⏱️  Tools execution completed in #{format_time(tools_time)}")
 
-      with {:ok, final_prompt} <- Turn2.build_prompt(user_request, quotes, tool_results) do
+      turn2_opts = if methodological_context, do: [methodological_context: methodological_context], else: []
+
+      with {:ok, final_prompt} <- Turn2.build_prompt(user_request, quotes, tool_results, turn2_opts) do
         # Measure Turn 2
         {turn2_time, turn2_result} =
           :timer.tc(fn -> Turn2.run(provider, final_prompt) end)
@@ -218,6 +222,7 @@ defmodule Roda.Analysis.Orchestrator do
       - `:provider` - LLM provider for chat (required)
       - `:provider_embedding` - Provider for embeddings (required)
       - `:title` - Analysis title (optional, defaults to "Analyse")
+      - `:methodological_context` - Optional markdown context for Phase 3 analysis
 
   ## Returns
     `{:ok, %{analysis: analysis_node}}` or `{:error, reason}`
@@ -241,6 +246,7 @@ defmodule Roda.Analysis.Orchestrator do
     provider = Keyword.fetch!(opts, :provider)
     provider_embedding = Keyword.fetch!(opts, :provider_embedding)
     progress_pid = Keyword.get(opts, :progress_pid)
+    methodological_context = Keyword.get(opts, :methodological_context)
 
     # ═══════════════════════════════════════════════════════════════════════════
     # TURN 1 + SAVE #1 (status: "pending")
@@ -273,7 +279,9 @@ defmodule Roda.Analysis.Orchestrator do
           # ═══════════════════════════════════════════════════════════════════════════
           # TURN 2 + UPDATE #2 (status: "complete")
           # ═══════════════════════════════════════════════════════════════════════════
-          with {:ok, final_prompt} <- Turn2.build_prompt(user_request, quotes, tool_results) do
+          turn2_opts = if methodological_context, do: [methodological_context: methodological_context], else: []
+
+          with {:ok, final_prompt} <- Turn2.build_prompt(user_request, quotes, tool_results, turn2_opts) do
             {turn2_time, turn2_result} = :timer.tc(fn -> Turn2.run(provider, final_prompt) end)
             Logger.info("⏱️  Turn 2 completed in #{format_time(turn2_time)}")
 
@@ -329,9 +337,14 @@ defmodule Roda.Analysis.Orchestrator do
   @doc """
   Builds the Turn 2 prompt by letting each tool inject its formatted output.
 
-  Delegated to `Roda.Analysis.Orchestrators.Turn2.build_prompt/3`.
+  Delegated to `Roda.Analysis.Orchestrators.Turn2.build_prompt/4`.
+
+  ## Options
+    - `:methodological_context` - Optional markdown context for Phase 3 analysis
   """
-  defdelegate build_turn2_prompt(user_request, quotes, tool_results), to: Turn2, as: :build_prompt
+  defdelegate build_turn2_prompt(user_request, quotes, tool_results, opts \\ []),
+    to: Turn2,
+    as: :build_prompt
 
   @doc """
   Executes tools in parallel using Task.async_stream.
